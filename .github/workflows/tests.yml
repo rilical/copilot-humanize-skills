@@ -1,0 +1,28 @@
+name: tests
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  unittest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+      - name: Run every test module that exists at this commit
+        working-directory: pr-readability-skill
+        run: python3 -m unittest discover -s tests -p 'test_*.py' -v
+      - name: Reported, never blocking — skill intent
+        working-directory: pr-readability-skill
+        if: hashFiles('pr-readability-skill/scripts/skill_intent_report.py') != ''
+        run: python3 scripts/skill_intent_report.py
+      - name: Reported, never blocking — reviewer utility
+        working-directory: pr-readability-skill
+        if: hashFiles('pr-readability-skill/scripts/reviewer_utility.py') != ''
+        run: |
+          python3 scripts/reviewer_utility.py \
+            --capture evals/reviewer-utility/capture.jsonl --cohort-size 5
