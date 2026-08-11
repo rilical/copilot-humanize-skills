@@ -519,3 +519,251 @@ def make_source(
         content=content,
         limitations=limitations,
     )
+
+
+@dataclass(frozen=True)
+class Capabilities:
+    in_git_repo: bool
+    repo_root: object  # str or None
+    branch: object  # str or None
+    head_sha: object  # str or None
+    detached_head: bool
+    merge_base: object  # str or None
+    base_ref: object  # str or None
+    remote_host: object  # str or None
+    repository_nwo: object  # "owner/repo" or None
+    gh_installed: bool
+    gh_authenticated: bool
+    limits: tuple
+    notes: tuple
+
+
+def remote_host(url: str):
+    """Return only the host of a remote URL. Userinfo and path are discarded."""
+    if not url:
+        return None
+    text = url.strip()
+    if "://" in text:
+        text = text.split("://", 1)[1]
+    if "@" in text:
+        text = text.rsplit("@", 1)[1]
+    for separator in ("/", ":"):
+        if separator in text:
+            text = text.split(separator, 1)[0]
+    return text or None
+
+
+def remote_nwo(url: str):
+    """Return the `owner/repo` path of an origin URL, or None.
+
+    `remote_host` deliberately discards the path, which is why nothing in the pipeline
+    could previously name the repository. This is the missing half: exactly two path
+    segments, `.git` stripped, and the result must still satisfy the anchored
+    allowlist used before any value reaches an argv path segment.
+    """
+    if not url:
+        return None
+    text = url.strip()
+    if "://" in text:
+        text = text.split("://", 1)[1]
+    if "@" in text:
+        text = text.rsplit("@", 1)[1]
+    if ":" in text and "/" in text and text.index(":") < text.index("/"):
+        path = text.split(":", 1)[1]
+    elif "/" in text:
+        path = text.split("/", 1)[1]
+    else:
+        return None
+    path = path.strip("/")
+    if path.endswith(".git"):
+        path = path[: -len(".git")]
+    parts = path.split("/")
+    if len(parts) != 2 or not all(parts):
+        return None
+    candidate = "/".join(parts)
+    return candidate if re.match(r"\A[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\Z", candidate) else None
+
+
+def _git_line(argv, cwd: str, notes, timeout: int = MAX_COMMAND_SECONDS):
+    """Return one stripped stdout line, or None — and record *why* it was None.
+
+    A timeout and a missing repository are different facts. Collapsing them makes the
+    tool confidently wrong, so the caller passes the live `notes` list and a
+    `command_timed_out` code is appended when that is what happened.
+    """
+    result = run_command(argv, cwd=cwd, timeout=timeout)
+    if result.exit_code != 0:
+        if result.stderr_category == "timeout" and "command_timed_out" not in notes:
+            notes.append("command_timed_out")
+        return None
+    line = result.stdout.strip()
+    return line or None
+
+
+def preflight(*, cwd: str, base_ref=None, timeout: int = MAX_COMMAND_SECONDS) -> Capabilities:
+    """Probe repository and tool capabilities. Missing capability is never fatal."""
+    limits = (
+        ("max_command_seconds", MAX_COMMAND_SECONDS),
+        ("max_output_bytes", MAX_OUTPUT_BYTES),
+        ("max_diff_bytes", MAX_DIFF_BYTES),
+        ("max_changed_paths", MAX_CHANGED_PATHS),
+        ("max_commits", MAX_COMMITS),
+        ("max_log_bytes", MAX_LOG_BYTES),
+        ("max_pipeline_file_bytes", MAX_PIPELINE_FILE_BYTES),
+        ("max_total_acquisition_seconds", MAX_TOTAL_ACQUISITION_SECONDS),
+    )
+    notes = []
+    root = _git_line(["git", "rev-parse", "--show-toplevel"], cwd, notes, timeout)
+    if root is None:
+        if "command_timed_out" not in notes:
+            notes.append("not_a_git_repository")
+        return Capabilities(
+            False, None, None, None, False, None, None, None, None,
+            False, False, limits, tuple(notes),
+        )
+
+    head = _git_line(["git", "rev-parse", "HEAD"], cwd, notes, timeout)
+    branch = _git_line(["git", "symbolic-ref", "--quiet", "--short", "HEAD"], cwd, notes, timeout)
+    detached = branch is None
+    if detached:
+        notes.append("detached_head")
+
+    resolved_base = base_ref
+    merge_base = None
+    if resolved_base:
+        merge_base = _git_line(
+            ["git", "merge-base", resolved_base, "HEAD"], cwd, notes, timeout
+        )
+        if merge_base is None:
+            notes.append("no_merge_base")
+    else:
+        # No base ref means no scope boundary. That is a stated limitation, not silence.
+        notes.append("no_merge_base")
+
+    origin = _git_line(["git", "remote", "get-url", "origin"], cwd, notes, timeout) or ""
+    host = remote_host(origin)
+    nwo = remote_nwo(origin)
+    if nwo is None:
+        notes.append("nwo_unavailable")
+
+    gh_version = run_command(["gh", "--version"], cwd=cwd, timeout=timeout)
+    gh_installed = gh_version.exit_code == 0
+    gh_authenticated = False
+    if not gh_installed:
+        notes.append("gh_missing")
+    else:
+        auth = run_command(["gh", "auth", "status"], cwd=cwd, timeout=timeout)
+        gh_authenticated = auth.exit_code == 0
+        if not gh_authenticated:
+            notes.append("gh_unauthenticated")
+
+    return Capabilities(
+        True,
+        root,
+        branch,
+        head,
+        detached,
+        merge_base,
+        resolved_base,
+        host,
+        nwo,
+        gh_installed,
+        gh_authenticated,
+        limits,
+        tuple(notes),
+    )
+
+
+MODES = ("quick", "standard", "deep", "revise", "audit")
+OBJECT_TYPES = ("issue", "pr")
+
+
+@dataclass(frozen=True)
+class RouteInputs:
+    object_type: str
+    has_existing_draft: bool
+    has_feedback: bool
+    audit_requested: bool
+    deep_requested: bool
+    quick_requested: bool
+
+
+@dataclass(frozen=True)
+class RouteDecision:
+    object_type: str
+    mode: str
+    profile_candidate: str
+    reason: str
+    overridden: bool
+
+
+@dataclass(frozen=True)
+class ModeSignals:
+    changed_file_count: int
+    changed_line_count: int
+    text_file_count: int
+    has_migration: bool
+    has_security_or_privacy: bool
+    has_infrastructure: bool
+    has_dependency_change: bool
+    has_generated_file: bool
+    has_incident_signal: bool
+    has_stacked_branch: bool
+    failing_or_pending_check: bool
+    conflicting_sources: bool
+
+
+def route(inputs: RouteInputs) -> RouteDecision:
+    """Deterministic Phase 0 routing. Mode may still escalate after acquisition."""
+    if inputs.object_type not in OBJECT_TYPES:
+        raise HumanizeError("bad_object_type", inputs.object_type)
+    if inputs.audit_requested:
+        return RouteDecision(inputs.object_type, "audit", "unset", "existing body audit requested", False)
+    if inputs.has_existing_draft and inputs.has_feedback:
+        return RouteDecision(inputs.object_type, "revise", "unset", "existing draft plus feedback supplied", False)
+    if inputs.deep_requested:
+        return RouteDecision(inputs.object_type, "deep", "unset", "deep mode explicitly requested", True)
+    if inputs.quick_requested:
+        return RouteDecision(inputs.object_type, "quick", "unset", "quick mode requested; pending signal check", False)
+    return RouteDecision(inputs.object_type, "standard", "unset", "default mode for ordinary work", False)
+
+
+def _deep_required(signals: ModeSignals) -> bool:
+    return bool(
+        signals.has_migration
+        or signals.has_security_or_privacy
+        or signals.has_infrastructure
+        or signals.has_incident_signal
+        or signals.has_stacked_branch
+        or signals.has_dependency_change
+        or signals.changed_file_count > 20
+        or signals.changed_line_count > 1000
+        or signals.conflicting_sources
+    )
+
+
+def _quick_allowed(signals: ModeSignals) -> bool:
+    return bool(
+        signals.text_file_count <= 3
+        and signals.changed_file_count <= 3
+        and not _deep_required(signals)
+        and not signals.has_generated_file
+        and not signals.failing_or_pending_check
+    )
+
+
+def escalate_mode(decision: RouteDecision, signals: ModeSignals) -> RouteDecision:
+    """Apply the spec's size and risk rules once evidence exists."""
+    if decision.mode in ("revise", "audit"):
+        return decision
+    if _deep_required(signals):
+        return RouteDecision(
+            decision.object_type, "deep", decision.profile_candidate,
+            "risk or size signal requires deep mode", decision.overridden,
+        )
+    if decision.mode == "quick" and not _quick_allowed(signals):
+        return RouteDecision(
+            decision.object_type, "standard", decision.profile_candidate,
+            "quick preconditions not met", decision.overridden,
+        )
+    return decision

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import sys
 import tempfile
 import unittest
@@ -10,6 +11,7 @@ from tests.fixtures import add_runtime_to_syspath
 add_runtime_to_syspath()
 
 from humanize_common import humanize_runtime  # noqa: E402
+from tests.fixtures import repo as repo_fixture  # noqa: E402
 
 
 class RunCommandTests(unittest.TestCase):
@@ -313,3 +315,206 @@ class CiWorkflowTests(unittest.TestCase):
             "unittest discover -s tests -p 'test_*.py'",
             plan.read_text(encoding="utf-8"),
         )
+
+
+class PreflightTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+
+    def test_normal_branch_reports_root_branch_and_merge_base(self):
+        repo = repo_fixture.build_repo(self.root)
+        capabilities = humanize_runtime.preflight(cwd=str(repo), base_ref="main")
+        self.assertTrue(capabilities.in_git_repo)
+        self.assertEqual(capabilities.branch, "feature")
+        self.assertEqual(len(capabilities.head_sha), 40)
+        self.assertFalse(capabilities.detached_head)
+        self.assertEqual(len(capabilities.merge_base), 40)
+        self.assertEqual(capabilities.remote_host, "github.com")
+        self.assertNotIn("detached_head", capabilities.notes)
+
+    def test_detached_head_omits_branch_and_notes_the_state(self):
+        repo = repo_fixture.build_repo(self.root)
+        head = repo_fixture.detach_head(repo)
+        capabilities = humanize_runtime.preflight(cwd=str(repo), base_ref="main")
+        self.assertTrue(capabilities.detached_head)
+        self.assertIsNone(capabilities.branch)
+        self.assertEqual(capabilities.head_sha, head)
+        self.assertIn("detached_head", capabilities.notes)
+
+    def test_missing_merge_base_is_a_typed_note(self):
+        repo = repo_fixture.build_unrelated_history_repo(self.root)
+        capabilities = humanize_runtime.preflight(cwd=str(repo), base_ref="main")
+        self.assertIsNone(capabilities.merge_base)
+        self.assertIn("no_merge_base", capabilities.notes)
+
+    def test_non_repository_directory_is_not_fatal(self):
+        plain = self.root / "plain"
+        plain.mkdir()
+        capabilities = humanize_runtime.preflight(cwd=str(plain))
+        self.assertFalse(capabilities.in_git_repo)
+        self.assertIn("not_a_git_repository", capabilities.notes)
+
+    def test_remote_host_strips_userinfo_and_path(self):
+        self.assertEqual(
+            humanize_runtime.remote_host("https://token@github.com/example-org/repo.git"),
+            "github.com",
+        )
+        self.assertEqual(humanize_runtime.remote_host("git@github.com:org/repo.git"), "github.com")
+        self.assertIsNone(humanize_runtime.remote_host(""))
+
+    def test_repository_nwo_is_derived_from_the_origin_remote(self):
+        """The product's headline claim depends on a value nothing previously produced.
+
+        Without `repository_nwo`, check acquisition is skipped in every real repository
+        while every fixture test passes, because only fixtures supplied the value by
+        hand. Deriving it in preflight is what makes release gate 6 non-vacuous.
+        """
+        repo = repo_fixture.build_repo(self.root)
+        capabilities = humanize_runtime.preflight(cwd=str(repo), base_ref="main")
+        self.assertEqual(capabilities.repository_nwo, "example-org/example-repo")
+        self.assertNotIn("nwo_unavailable", capabilities.notes)
+
+    def test_remote_nwo_parses_every_supported_url_shape(self):
+        cases = (
+            ("https://github.com/example-org/example-repo.git", "example-org/example-repo"),
+            ("https://github.com/example-org/example-repo", "example-org/example-repo"),
+            ("git@github.com:example-org/example-repo.git", "example-org/example-repo"),
+            ("ssh://git@github.com/example-org/example-repo.git", "example-org/example-repo"),
+            ("", None),
+            ("https://github.com/example-org", None),
+            ("https://github.com/a/b/c", None),
+        )
+        for url, expected in cases:
+            with self.subTest(url=url):
+                self.assertEqual(humanize_runtime.remote_nwo(url), expected)
+
+    def test_missing_origin_remote_records_nwo_unavailable(self):
+        repo = repo_fixture.build_repo(self.root / "no-remote")
+        repo_fixture.git(repo, "remote", "remove", "origin")
+        capabilities = humanize_runtime.preflight(cwd=str(repo), base_ref="main")
+        self.assertIsNone(capabilities.repository_nwo)
+        self.assertIn("nwo_unavailable", capabilities.notes)
+
+    def test_missing_base_ref_records_a_typed_limitation(self):
+        """`base_ref=None` used to produce silence: no merge base and no note."""
+        repo = repo_fixture.build_repo(self.root / "no-base")
+        capabilities = humanize_runtime.preflight(cwd=str(repo))
+        self.assertIsNone(capabilities.merge_base)
+        self.assertIn("no_merge_base", capabilities.notes)
+
+    def test_git_timeout_is_not_reported_as_not_a_git_repository(self):
+        """A 20-second `git rev-parse` timeout is not "this is not a repository".
+
+        Reporting it as one is a confidently wrong degradation state, which is exactly
+        the failure class this product exists to prevent.
+        """
+        repo = repo_fixture.build_repo(self.root / "slow")
+        slow_bin = self.root / "slow_bin"
+        slow_bin.mkdir()
+        shim = slow_bin / "git"
+        shim.write_text(
+            "#!/usr/bin/env python3\nimport time\ntime.sleep(5)\n", encoding="utf-8"
+        )
+        shim.chmod(0o755)
+        original = os.environ["PATH"]
+        os.environ["PATH"] = str(slow_bin) + os.pathsep + original
+        self.addCleanup(lambda: os.environ.__setitem__("PATH", original))
+        capabilities = humanize_runtime.preflight(cwd=str(repo), timeout=1)
+        self.assertFalse(capabilities.in_git_repo)
+        self.assertIn("command_timed_out", capabilities.notes)
+        self.assertNotIn("not_a_git_repository", capabilities.notes)
+
+    def test_every_note_is_a_known_limitation_code(self):
+        repo = repo_fixture.build_repo(self.root)
+        capabilities = humanize_runtime.preflight(cwd=str(repo), base_ref="main")
+        for note in capabilities.notes:
+            self.assertIn(note, humanize_runtime.LIMITATION_CODES)
+
+
+def signals(**overrides):
+    base = dict(
+        changed_file_count=2,
+        changed_line_count=40,
+        text_file_count=2,
+        has_migration=False,
+        has_security_or_privacy=False,
+        has_infrastructure=False,
+        has_dependency_change=False,
+        has_generated_file=False,
+        has_incident_signal=False,
+        has_stacked_branch=False,
+        failing_or_pending_check=False,
+        conflicting_sources=False,
+    )
+    base.update(overrides)
+    return humanize_runtime.ModeSignals(**base)
+
+
+class RoutingTests(unittest.TestCase):
+    def inputs(self, **overrides):
+        base = dict(
+            object_type="pr",
+            has_existing_draft=False,
+            has_feedback=False,
+            audit_requested=False,
+            deep_requested=False,
+            quick_requested=False,
+        )
+        base.update(overrides)
+        return humanize_runtime.RouteInputs(**base)
+
+    def test_default_route_is_standard(self):
+        decision = humanize_runtime.route(self.inputs())
+        self.assertEqual(decision.mode, "standard")
+        self.assertFalse(decision.overridden)
+        self.assertTrue(decision.reason)
+
+    def test_existing_draft_plus_feedback_routes_to_revise(self):
+        decision = humanize_runtime.route(self.inputs(has_existing_draft=True, has_feedback=True))
+        self.assertEqual(decision.mode, "revise")
+
+    def test_audit_request_wins_over_revise(self):
+        decision = humanize_runtime.route(
+            self.inputs(has_existing_draft=True, has_feedback=True, audit_requested=True)
+        )
+        self.assertEqual(decision.mode, "audit")
+
+    def test_quick_requires_three_or_fewer_text_files_and_no_signal(self):
+        decision = humanize_runtime.route(self.inputs(quick_requested=True))
+        self.assertEqual(humanize_runtime.escalate_mode(decision, signals()).mode, "quick")
+        blocked = humanize_runtime.escalate_mode(decision, signals(failing_or_pending_check=True))
+        self.assertEqual(blocked.mode, "standard")
+        too_many = humanize_runtime.escalate_mode(decision, signals(text_file_count=4, changed_file_count=4))
+        self.assertEqual(too_many.mode, "standard")
+
+    def test_deep_escalation_triggers(self):
+        decision = humanize_runtime.route(self.inputs())
+        for override in (
+            {"has_migration": True},
+            {"has_security_or_privacy": True},
+            {"has_infrastructure": True},
+            {"has_incident_signal": True},
+            {"has_stacked_branch": True},
+            {"changed_file_count": 21},
+            {"changed_line_count": 1001},
+            {"conflicting_sources": True},
+        ):
+            with self.subTest(override=override):
+                self.assertEqual(
+                    humanize_runtime.escalate_mode(decision, signals(**override)).mode, "deep"
+                )
+
+    def test_explicit_deep_request_is_recorded_as_override(self):
+        decision = humanize_runtime.route(self.inputs(deep_requested=True))
+        self.assertEqual(decision.mode, "deep")
+        self.assertTrue(decision.overridden)
+
+    def test_revise_and_audit_are_never_escalated(self):
+        for mode in ("revise", "audit"):
+            with self.subTest(mode=mode):
+                decision = humanize_runtime.RouteDecision("pr", mode, "unset", "test", False)
+                self.assertEqual(
+                    humanize_runtime.escalate_mode(decision, signals(has_migration=True)).mode, mode
+                )
