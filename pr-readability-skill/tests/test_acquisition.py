@@ -5,6 +5,7 @@ import itertools
 import os
 import sys
 import tempfile
+import typing
 import unittest
 from unittest import mock
 
@@ -898,7 +899,8 @@ class AcquisitionDeadlineTests(unittest.TestCase):
 
     def test_transient_deletion_loop_stops_at_the_deadline_with_a_patched_clock(self):
         """A deterministic fake clock (an `itertools.count` fed through
-        `mock.patch.object` on `time.monotonic`) proves the per-commit loop inside
+        `mock.patch.object` on the collector's module-local `monotonic`) proves the
+        per-commit loop inside
         `_transient_deletions` itself checks the aggregate deadline, rather than
         collect_git only checking it between top-level commands.
         """
@@ -930,9 +932,9 @@ class AcquisitionDeadlineTests(unittest.TestCase):
         self.assertEqual(len(commits), 9)
 
         counter = itertools.count(start=0.0, step=1.0)
-        with mock.patch.object(acquisition.time, "monotonic", side_effect=lambda: next(counter)):
-            start = acquisition.time.monotonic()
-            transient, exceeded = acquisition._transient_deletions(
+        with mock.patch.object(acquisition, "monotonic", side_effect=lambda: next(counter)):
+            start = acquisition.monotonic()
+            transient, exceeded, codes = acquisition._transient_deletions(
                 str(repo), commits, set(), start, 2
             )
         self.assertTrue(exceeded)
@@ -950,7 +952,8 @@ class PartialAcquisitionWindowTests(unittest.TestCase):
     window where an earlier call already succeeded but a later one did not run. Each
     test below pins the clock so exactly one such window opens, using a fully mocked
     `run_command` (so no real subprocess call can itself advance the mocked clock)
-    and a deterministic `time.monotonic` value sequence — never a real sleep.
+    and a deterministic module-local `monotonic` value sequence — never a real
+    sleep, and never a patch on the shared stdlib `time` module.
     """
 
     def setUp(self) -> None:
@@ -968,7 +971,8 @@ class PartialAcquisitionWindowTests(unittest.TestCase):
 
     @staticmethod
     def _clock(values):
-        """A deterministic `time.monotonic` stand-in: yields `values` in order, then
+        """A deterministic module-local `monotonic` stand-in: yields `values` in
+        order, then
         repeats the final value forever so any call past the end of the scripted
         sequence still reads as "deadline long past" instead of raising.
         """
@@ -1024,7 +1028,7 @@ class PartialAcquisitionWindowTests(unittest.TestCase):
         # every check after that also reads as expired via the repeated final value.
         clock = self._clock([0.0, 0.0, 0.0, 1000.0])
         with mock.patch.object(acquisition, "run_command", side_effect=fake_run_command), \
-                mock.patch.object(acquisition.time, "monotonic", side_effect=clock):
+                mock.patch.object(acquisition, "monotonic", side_effect=clock):
             evidence = acquisition.collect_git(
                 capabilities, cwd=str(repo), ids=humanize_runtime.SourceIds()
             )
@@ -1086,8 +1090,8 @@ class PartialAcquisitionWindowTests(unittest.TestCase):
         # (six 0.0 reads), then the final worktree-status check reads as expired.
         clock = self._clock([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1000.0])
         with mock.patch.object(acquisition, "run_command", side_effect=fake_run_command), \
-                mock.patch.object(acquisition, "_transient_deletions", return_value=((), False)), \
-                mock.patch.object(acquisition.time, "monotonic", side_effect=clock):
+                mock.patch.object(acquisition, "_transient_deletions", return_value=((), False, ())), \
+                mock.patch.object(acquisition, "monotonic", side_effect=clock):
             evidence = acquisition.collect_git(
                 capabilities, cwd=str(repo), ids=humanize_runtime.SourceIds()
             )
@@ -1139,8 +1143,8 @@ class PartialAcquisitionWindowTests(unittest.TestCase):
         # reads), then the diff-acquisition check reads as expired.
         clock = self._clock([0.0, 0.0, 0.0, 0.0, 0.0, 1000.0])
         with mock.patch.object(acquisition, "run_command", side_effect=fake_run_command), \
-                mock.patch.object(acquisition, "_transient_deletions", return_value=((), False)), \
-                mock.patch.object(acquisition.time, "monotonic", side_effect=clock):
+                mock.patch.object(acquisition, "_transient_deletions", return_value=((), False, ())), \
+                mock.patch.object(acquisition, "monotonic", side_effect=clock):
             evidence = acquisition.collect_git(
                 capabilities, cwd=str(repo), ids=humanize_runtime.SourceIds()
             )
@@ -1150,3 +1154,335 @@ class PartialAcquisitionWindowTests(unittest.TestCase):
         self.assertTrue(evidence.diff_truncated)
         self.assertIn("diff_truncated", evidence.limitations)
         self.assertIn("acquisition_deadline_exceeded", evidence.limitations)
+
+
+def _git_phase(argv: tuple) -> str:
+    """Name the collection phase one git argv belongs to.
+
+    The failure and truncation tests below replace exactly one phase's result and
+    let every other phase run for real, so they need a stable way to recognise a
+    phase from the argv the implementation chose — never from a hand-copied argv
+    that could silently drift out of step with the collector.
+    """
+    if "log" in argv:
+        return "log"
+    if "status" in argv:
+        return "status"
+    if "--numstat" in argv:
+        return "numstat"
+    if "--name-status" in argv:
+        # The per-commit lineage walk diffs `<sha>^ <sha>`; the two-point
+        # name-status diff never carries a `^` revision.
+        return "lineage" if any(item.endswith("^") for item in argv) else "name_status"
+    if "--unified=3" in argv:
+        return "diff"
+    return "other"
+
+
+def _result(argv, *, exit_code=0, stdout="", category="none", truncated=False):
+    """A `CommandResult` shaped exactly like `run_command` would return one."""
+    return humanize_runtime.CommandResult(tuple(argv), exit_code, stdout, category, truncated, 1)
+
+
+def _collect_with_phase_overrides(repo, capabilities, overrides, **kwargs):
+    """Run `collect_git` with selected git phases replaced.
+
+    `overrides` maps a phase name from `_git_phase` to a callable taking
+    `(argv, real)`, where `real()` runs the genuine command. Every phase without
+    an override executes for real, so each test exercises one deliberately broken
+    phase inside an otherwise entirely real collection.
+    """
+    real_run = acquisition.run_command
+
+    def fake_run_command(argv, *, cwd, **call_kwargs):
+        override = overrides.get(_git_phase(tuple(argv)))
+        if override is None:
+            return real_run(argv, cwd=cwd, **call_kwargs)
+        return override(tuple(argv), lambda: real_run(argv, cwd=cwd, **call_kwargs))
+
+    with mock.patch.object(acquisition, "run_command", side_effect=fake_run_command):
+        return acquisition.collect_git(
+            capabilities, cwd=str(repo), ids=humanize_runtime.SourceIds(), **kwargs
+        )
+
+
+class GitCommandFailureTests(unittest.TestCase):
+    """A git subprocess can fail or time out for reasons that have nothing to do
+    with the acquisition deadline: a corrupt object, a missing revision, a lock
+    held by another process, a shallow clone, or a per-call timeout. Every such
+    failure previously produced *success-shaped* output — no commits, no files, an
+    empty diff, a clean worktree — with no limitation at all, which is
+    indistinguishable from a genuinely empty pull request. Each test below pins one
+    phase to a failing result and asserts the evidence says so.
+    """
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+
+    def _repo_and_capabilities(self):
+        repo = repo_fixture.build_repo(self.root)
+        return repo, humanize_runtime.preflight(cwd=str(repo), base_ref="main")
+
+    @staticmethod
+    def _nonzero(argv, real):
+        return _result(argv, exit_code=128, category="nonzero_exit")
+
+    @staticmethod
+    def _timeout(argv, real):
+        # `run_command` returns exactly this shape on `subprocess.TimeoutExpired`:
+        # exit code 124, the `timeout` stderr category and `truncated=True`.
+        return _result(argv, exit_code=124, category="timeout", truncated=True)
+
+    def test_generic_git_failure_code_is_a_registered_limitation(self):
+        self.assertIn("git_command_failed", humanize_runtime.LIMITATION_CODES)
+
+    def test_healthy_collection_reports_no_failure_limitation(self):
+        repo, capabilities = self._repo_and_capabilities()
+        evidence = _collect_with_phase_overrides(repo, capabilities, {})
+        self.assertNotIn("git_command_failed", evidence.limitations)
+        self.assertNotIn("command_timed_out", evidence.limitations)
+
+    def test_every_limitation_emitted_on_failure_is_registered_and_carries_no_output(self):
+        repo, capabilities = self._repo_and_capabilities()
+        evidence = _collect_with_phase_overrides(
+            repo,
+            capabilities,
+            {
+                "log": self._nonzero,
+                "numstat": self._timeout,
+                "diff": self._nonzero,
+                "status": self._timeout,
+            },
+        )
+        self.assertTrue(evidence.limitations)
+        for code in evidence.limitations:
+            with self.subTest(code=code):
+                self.assertIn(code, humanize_runtime.LIMITATION_CODES)
+
+    def test_log_failure_yields_no_commits_and_a_typed_failure_limitation(self):
+        repo, capabilities = self._repo_and_capabilities()
+        evidence = _collect_with_phase_overrides(repo, capabilities, {"log": self._nonzero})
+        self.assertEqual(evidence.commits, ())
+        self.assertIn("git_command_failed", evidence.limitations)
+        self.assertNotIn("commit", [source.source_type for source in evidence.sources])
+
+    def test_log_timeout_is_reported_as_command_timed_out(self):
+        repo, capabilities = self._repo_and_capabilities()
+        evidence = _collect_with_phase_overrides(repo, capabilities, {"log": self._timeout})
+        self.assertEqual(evidence.commits, ())
+        self.assertIn("command_timed_out", evidence.limitations)
+
+    def test_numstat_failure_emits_no_files_and_a_typed_failure_limitation(self):
+        repo, capabilities = self._repo_and_capabilities()
+        evidence = _collect_with_phase_overrides(repo, capabilities, {"numstat": self._nonzero})
+        self.assertEqual(evidence.files, ())
+        self.assertIn("git_command_failed", evidence.limitations)
+
+    def test_numstat_timeout_is_reported_as_command_timed_out(self):
+        repo, capabilities = self._repo_and_capabilities()
+        evidence = _collect_with_phase_overrides(repo, capabilities, {"numstat": self._timeout})
+        self.assertEqual(evidence.files, ())
+        self.assertIn("command_timed_out", evidence.limitations)
+
+    def test_name_status_failure_emits_no_guessed_file_records(self):
+        repo, capabilities = self._repo_and_capabilities()
+        evidence = _collect_with_phase_overrides(repo, capabilities, {"name_status": self._nonzero})
+        self.assertEqual(evidence.files, ())
+        self.assertIn("git_command_failed", evidence.limitations)
+
+    def test_name_status_timeout_is_reported_as_command_timed_out(self):
+        repo, capabilities = self._repo_and_capabilities()
+        evidence = _collect_with_phase_overrides(repo, capabilities, {"name_status": self._timeout})
+        self.assertEqual(evidence.files, ())
+        self.assertIn("command_timed_out", evidence.limitations)
+
+    def test_diff_failure_marks_the_diff_incomplete_not_empty(self):
+        repo, capabilities = self._repo_and_capabilities()
+        evidence = _collect_with_phase_overrides(repo, capabilities, {"diff": self._nonzero})
+        self.assertEqual(evidence.diff_text, "")
+        self.assertTrue(evidence.diff_truncated)
+        self.assertIn("diff_truncated", evidence.limitations)
+        self.assertIn("git_command_failed", evidence.limitations)
+
+    def test_diff_timeout_marks_the_diff_incomplete_and_names_the_timeout(self):
+        repo, capabilities = self._repo_and_capabilities()
+        evidence = _collect_with_phase_overrides(repo, capabilities, {"diff": self._timeout})
+        self.assertEqual(evidence.diff_text, "")
+        self.assertTrue(evidence.diff_truncated)
+        self.assertIn("diff_truncated", evidence.limitations)
+        self.assertIn("command_timed_out", evidence.limitations)
+
+    def test_worktree_status_failure_leaves_dirtiness_unknown_with_a_limitation(self):
+        repo, capabilities = self._repo_and_capabilities()
+        repo_fixture.stage_and_leave_dirty(repo)
+        evidence = _collect_with_phase_overrides(repo, capabilities, {"status": self._nonzero})
+        self.assertIsNone(evidence.worktree_dirty)
+        self.assertIn("git_command_failed", evidence.limitations)
+
+    def test_worktree_status_timeout_is_reported_as_command_timed_out(self):
+        repo, capabilities = self._repo_and_capabilities()
+        evidence = _collect_with_phase_overrides(repo, capabilities, {"status": self._timeout})
+        self.assertIsNone(evidence.worktree_dirty)
+        self.assertIn("command_timed_out", evidence.limitations)
+
+    def test_lineage_scan_failure_surfaces_a_typed_limitation_instead_of_continuing(self):
+        """The per-commit lineage walk diffs `<sha>^ <sha>`, which fails outright on
+        a root commit (no parent) and on a shallow clone's boundary commit. Skipping
+        that commit silently returned a lineage list that looks complete; the walk's
+        gaps must be reported.
+        """
+        repo, capabilities = self._repo_and_capabilities()
+        evidence = _collect_with_phase_overrides(repo, capabilities, {"lineage": self._nonzero})
+        self.assertIn("git_command_failed", evidence.limitations)
+
+    def test_lineage_scan_timeout_is_reported_as_command_timed_out(self):
+        repo, capabilities = self._repo_and_capabilities()
+        evidence = _collect_with_phase_overrides(repo, capabilities, {"lineage": self._timeout})
+        self.assertIn("command_timed_out", evidence.limitations)
+
+
+class GitTruncationTests(unittest.TestCase):
+    """`CommandResult.truncated` says the output cap cut the stream mid-stream. A
+    clipped `-z` record stream parsed as if complete yields a half record — or, for
+    the commit log, a half line — presented as fact. These tests pin one clipped
+    phase at a time and assert the evidence is explicitly incomplete instead.
+    """
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+
+    @staticmethod
+    def _clip(argv, real):
+        """Return the real output with its last record cut in half and
+        `truncated=True`, exactly as the byte cap in `run_command` would.
+        """
+        genuine = real()
+        text = genuine.stdout
+        return _result(argv, stdout=text[: max(1, len(text) - 8)], truncated=True)
+
+    def test_clipped_commit_log_reports_log_truncated_and_drops_the_partial_record(self):
+        repo = repo_fixture.build_repo(self.root)
+        repo_fixture.write(repo, "app/two.py", "two = 2\n")
+        repo_fixture.git(repo, "add", "-A")
+        repo_fixture.git(repo, "commit", "--quiet", "-m", "Add second module")
+        capabilities = humanize_runtime.preflight(cwd=str(repo), base_ref="main")
+
+        def clip_after_first_line(argv, real):
+            genuine = real()
+            lines = genuine.stdout.splitlines()
+            self.assertEqual(len(lines), 2)
+            clipped = lines[0] + "\n" + lines[1][:12]
+            return _result(argv, stdout=clipped, truncated=True)
+
+        evidence = _collect_with_phase_overrides(
+            repo, capabilities, {"log": clip_after_first_line}
+        )
+        self.assertIn("log_truncated", evidence.limitations)
+        self.assertEqual(len(evidence.commits), 1)
+        self.assertEqual(len(evidence.commits[0]["sha"]), 40)
+
+    def test_commit_source_truncated_by_the_source_cap_also_reports_log_truncated(self):
+        """The stored `Source` can be cut by `MAX_SOURCE_CONTENT_BYTES` even when the
+        command itself returned everything, so source-level truncation must surface
+        the same typed limitation as command-level truncation.
+        """
+        repo = repo_fixture.build_repo(self.root)
+        capabilities = humanize_runtime.preflight(cwd=str(repo), base_ref="main")
+        oversized = "".join(
+            "{0}\x1f{1}\n".format("0" * 40, "s" * 60000) for _ in range(3)
+        )
+
+        def oversized_log(argv, real):
+            return _result(argv, stdout=oversized)
+
+        with mock.patch.object(
+            acquisition, "_transient_deletions", return_value=((), False, ())
+        ):
+            evidence = _collect_with_phase_overrides(
+                repo, capabilities, {"log": oversized_log}
+            )
+        commit_sources = [
+            source for source in evidence.sources if source.source_type == "commit"
+        ]
+        self.assertEqual(len(commit_sources), 1)
+        self.assertEqual(commit_sources[0].status, "truncated")
+        self.assertIn("log_truncated", evidence.limitations)
+
+    def test_history_longer_than_the_commit_cap_reports_log_truncated(self):
+        """`--max-count=MAX_COMMITS` returns exactly `MAX_COMMITS` records whether the
+        range holds that many or ten thousand, so the capped case is indistinguishable
+        from an exactly-full one. Asking for one more than the cap makes the
+        distinction deterministic.
+        """
+        repo = repo_fixture.build_repo(self.root)
+        for index in range(4):
+            repo_fixture.write(repo, "app/m_{0}.py".format(index), "x = {0}\n".format(index))
+            repo_fixture.git(repo, "add", "-A")
+            repo_fixture.git(repo, "commit", "--quiet", "-m", "Add module {0}".format(index))
+        capabilities = humanize_runtime.preflight(cwd=str(repo), base_ref="main")
+        with mock.patch.object(acquisition, "MAX_COMMITS", 2):
+            evidence = _collect_with_phase_overrides(repo, capabilities, {})
+        self.assertEqual(len(evidence.commits), 2)
+        for commit in evidence.commits:
+            self.assertEqual(len(commit["sha"]), 40)
+        self.assertIn("log_truncated", evidence.limitations)
+
+    def test_history_within_the_commit_cap_reports_no_log_truncation(self):
+        repo = repo_fixture.build_repo(self.root)
+        capabilities = humanize_runtime.preflight(cwd=str(repo), base_ref="main")
+        with mock.patch.object(acquisition, "MAX_COMMITS", 2):
+            evidence = _collect_with_phase_overrides(repo, capabilities, {})
+        self.assertEqual(len(evidence.commits), 1)
+        self.assertNotIn("log_truncated", evidence.limitations)
+
+    def test_clipped_numstat_stream_is_never_parsed_as_complete(self):
+        repo = repo_fixture.build_repo(self.root)
+        repo_fixture.add_text_files(repo, 4, 2)
+        capabilities = humanize_runtime.preflight(cwd=str(repo), base_ref="main")
+        evidence = _collect_with_phase_overrides(repo, capabilities, {"numstat": self._clip})
+        self.assertEqual(evidence.files, ())
+        self.assertTrue(evidence.diff_truncated)
+        self.assertIn("diff_truncated", evidence.limitations)
+
+    def test_clipped_name_status_stream_is_never_parsed_as_complete(self):
+        repo = repo_fixture.build_repo(self.root)
+        repo_fixture.add_text_files(repo, 4, 2)
+        capabilities = humanize_runtime.preflight(cwd=str(repo), base_ref="main")
+        evidence = _collect_with_phase_overrides(repo, capabilities, {"name_status": self._clip})
+        self.assertEqual(evidence.files, ())
+        self.assertTrue(evidence.diff_truncated)
+        self.assertIn("diff_truncated", evidence.limitations)
+
+    def test_changed_path_cap_sets_the_truncated_field_as_well_as_the_limitation(self):
+        repo = repo_fixture.build_repo(self.root)
+        repo_fixture.add_text_files(repo, 5, 2)
+        capabilities = humanize_runtime.preflight(cwd=str(repo), base_ref="main")
+        with mock.patch.object(acquisition, "MAX_CHANGED_PATHS", 2):
+            evidence = _collect_with_phase_overrides(repo, capabilities, {})
+        self.assertEqual(len(evidence.files), 2)
+        self.assertIn("diff_truncated", evidence.limitations)
+        self.assertTrue(evidence.diff_truncated)
+
+
+class GitEvidenceContractTests(unittest.TestCase):
+    def test_fields_that_can_be_none_are_annotated_optional(self):
+        hints = typing.get_type_hints(acquisition.GitEvidence)
+        for name in ("repo_root", "head_sha", "branch", "base_ref", "merge_base"):
+            with self.subTest(field=name):
+                self.assertEqual(hints[name], typing.Optional[str])
+        self.assertEqual(hints["worktree_dirty"], typing.Optional[bool])
+        self.assertEqual(hints["diff_text"], str)
+        self.assertEqual(hints["diff_truncated"], bool)
+
+    def test_deadline_clock_is_a_module_local_symbol(self):
+        """Patching `acquisition.time.monotonic` reaches *into the shared stdlib
+        module*, so every other importer in the interpreter sees the fake clock for
+        the duration of the test. Importing `monotonic` as a module-local name keeps
+        the patch scoped to this module.
+        """
+        self.assertTrue(callable(acquisition.monotonic))
+        self.assertFalse(hasattr(acquisition, "time"))

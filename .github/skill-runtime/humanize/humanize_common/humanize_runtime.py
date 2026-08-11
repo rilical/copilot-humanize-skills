@@ -73,6 +73,17 @@ LIMITATION_CODES = frozenset(
         # different, confidently wrong condition, which is the exact failure class this
         # product exists to prevent.
         "command_timed_out",
+        # A local Git command exited nonzero for a reason that is not a timeout: a
+        # corrupt object, an unknown revision (a root commit has no `<sha>^`), a
+        # shallow clone boundary, a lock held by another process. Every such failure
+        # previously produced success-shaped empty output — no commits, no files, an
+        # empty diff, a clean worktree — with no limitation at all, which reads
+        # exactly like a genuinely empty pull request. This code exists so a failed
+        # local acquisition is never mistaken for an acquisition that found nothing,
+        # and it is deliberately distinct from `command_timed_out` (which names the
+        # one failure mode where the command was still running when we gave up) and
+        # from `github_request_failed` (remote, not local).
+        "git_command_failed",
         "github_schema_unexpected",
         "nwo_unavailable",
         # Distinct from `command_timed_out`: no single subprocess call timed out here.
