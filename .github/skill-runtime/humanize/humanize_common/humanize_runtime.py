@@ -28,6 +28,14 @@ LOG_TAIL_BYTES = 32768
 MAX_SOURCE_CONTENT_BYTES = 131072
 MAX_CONVENTION_BYTES = 131072
 
+# Aggregate caps for one convention collection, so a repository full of templates can
+# never turn an unbounded number of unbounded files into one pipeline payload. They are
+# defined here, next to every other limit, because a second copy in `conventions.py`
+# would be a second thing to keep in step. 20 files x 128 KiB would be 2.5 MiB, so the
+# byte cap is the one that actually binds; both are enforced.
+MAX_CONVENTION_FILES = 20
+MAX_CONVENTION_TOTAL_BYTES = 262144
+
 # One inter-stage file (acquire JSON, bundle JSON, package JSON) legitimately carries a
 # 131072-byte diff source plus commits, checks, conventions and JSON escaping overhead,
 # so it must not be read back through the per-source cap. 2 MiB is sixteen times the
@@ -62,6 +70,13 @@ LIMITATION_CODES = frozenset(
         "diff_truncated",
         "binary_only_diff",
         "log_truncated",
+        # Repository convention evidence was bounded rather than complete: one file was
+        # cut at `MAX_SOURCE_CONTENT_BYTES` after scanning, or the aggregate
+        # `MAX_CONVENTION_FILES` / `MAX_CONVENTION_TOTAL_BYTES` caps stopped collection
+        # before every candidate file was read. Both mean the same thing to a reader —
+        # "the conventions you are seeing are not all of them" — and saying so is the
+        # difference between a bounded answer and a confidently incomplete one.
+        "conventions_truncated",
         "conflicting_sources",
         "protected_value_excluded",
         "injection_text_ignored",
@@ -103,6 +118,11 @@ ERROR_CATEGORIES = frozenset(
         "bad_argv",
         "bad_dossier_section",
         "bad_object_type",
+        # A precedence level outside `PRECEDENCE_LEVELS` reached `resolve_precedence`.
+        # Silently sorting an unknown level to the end let a typo outrank a safety
+        # boundary's neighbours without anybody noticing, which is a programmer error
+        # and must be reported as one.
+        "bad_precedence_level",
         "bad_source_type",
         "bundle_parser",
         "artifact_state",
