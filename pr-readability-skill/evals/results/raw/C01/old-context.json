@@ -1,0 +1,37 @@
+{
+  "issue_kind": "correctness-bug",
+  "title": "Reject negative durations before conversion",
+  "one_line": "Reject negative duration inputs before conversion so invalid values keep using the existing error path.",
+  "status": "indicated",
+  "severity": "medium",
+  "owning_area": "parser / input validation",
+  "proven": [
+    "The diff rejects negative durations before conversion at head 0123456789abcdef0123456789abcdef01234567 (C01 I01).",
+    "The regression suite covers the negative case and still reports 18 parser tests passing (C01 I03)."
+  ],
+  "not_claimed": [
+    "Not claiming any change to nonnegative duration parsing.",
+    "Not claiming broader parser behavior outside duration validation."
+  ],
+  "mechanism": [
+    {
+      "id": "M1_negative_guard",
+      "claim": "negative durations are blocked before conversion",
+      "source": "pr-readability-skill/evals/results/author-packets/C01.json; I01",
+      "metric": "1 validation guard added",
+      "evidence_file": "pr-readability-skill/evals/results/author-packets/C01.json"
+    },
+    {
+      "id": "M2_regression_cover",
+      "claim": "the invalid-duration path is covered by tests",
+      "source": "pr-readability-skill/evals/results/author-packets/C01.json; I03",
+      "metric": "18 unit tests; OK",
+      "evidence_file": "pr-readability-skill/evals/results/author-packets/C01.json"
+    }
+  ],
+  "related_issues": [],
+  "incident_ref": "none",
+  "credible_record": "pr-readability-skill/evals/results/author-packets/C01.json; python3 -m unittest tests.test_parser -v",
+  "data_handling": "no customer/tenant names in this pull request; named data stays in Enterprise-Platform-Bottlenecks.xlsx",
+  "read_token": "ARTIFACT-READ-OK-negative-duration-guard"
+}

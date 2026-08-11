@@ -1,0 +1,1 @@
+Correct the export example in docs/cli.md

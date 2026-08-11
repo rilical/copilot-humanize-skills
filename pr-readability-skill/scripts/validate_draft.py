@@ -1,0 +1,555 @@
+#!/usr/bin/env python3
+"""Fail-closed mechanical checks for issue and pull-request draft files.
+
+The validator reports only configured detector results. A PASS does not prove
+that a draft is true, private, complete, or safe.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+from dataclasses import dataclass
+import html
+import json
+import math
+import os
+import re
+import stat
+import unicodedata
+import urllib.parse
+from typing import Iterable
+
+
+POLICY_KEYS = {
+    "policy_version",
+    "forbidden_names",
+    "identifier_labels",
+    "max_file_bytes",
+}
+REQUIRED_CONTEXT_KEYS = (
+    "schema_version",
+    "object_type",
+    "profile",
+    "title",
+    "summary",
+    "claims",
+    "sources",
+    "unknowns",
+    "privacy_review",
+)
+OPTIONAL_CONTEXT_KEYS = {"tests", "risk", "rollout"}
+CLAIM_STATUSES = {
+    "observed",
+    "verified",
+    "reported",
+    "inferred",
+    "expected",
+    "unknown",
+    "refuted",
+}
+MAX_POLICY_BYTES = 1048576
+MAX_CONTEXT_DEPTH = 12
+MAX_CONTEXT_LIST_ITEMS = 1000
+MAX_CONTEXT_STRING_CHARS = 100000
+
+BLOCK_CATEGORIES = {
+    "authorization_header",
+    "forbidden_name",
+    "github_token",
+    "private_key",
+    "sensitive_assignment",
+    "sensitive_query_parameter",
+    "structured_identifier",
+    "url_userinfo",
+}
+REVIEW_CATEGORIES = {"high_entropy", "proper_name"}
+ERROR_CATEGORIES = {
+    "argument_error",
+    "context_limits",
+    "context_parser",
+    "context_schema",
+    "file_error",
+    "policy_error",
+    "scanner_error",
+}
+
+PRIVATE_KEY_RE = re.compile(
+    r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----",
+    re.IGNORECASE,
+)
+GITHUB_TOKEN_RE = re.compile(
+    r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b"
+)
+AUTHORIZATION_RE = re.compile(
+    r"\bauthorization\s*:\s*(?P<value>\S+(?:[ \t]+\S+)?)",
+    re.IGNORECASE,
+)
+AUTHORIZATION_TOKEN_RE = re.compile(r"[A-Za-z0-9*._~+/=-]+")
+AUTHORIZATION_PROSE_WORDS = {
+    "authentication",
+    "documentation",
+    "docs",
+    "details",
+    "example",
+    "examples",
+    "format",
+    "header",
+    "headers",
+    "token",
+    "value",
+    "values",
+}
+SENSITIVE_ASSIGNMENT_RE = re.compile(
+    r"\b(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)"
+    r"\b[`'\"]?\s*[:=]\s*[`'\"]?[^\s`'\"]+",
+    re.IGNORECASE,
+)
+URL_USERINFO_RE = re.compile(
+    r"\b[a-z][a-z0-9+.-]*://[^/\s@]+@",
+    re.IGNORECASE,
+)
+SENSITIVE_QUERY_RE = re.compile(
+    r"[?&](?:api[_-]?key|access[_-]?token|token|secret|password|auth)"
+    r"=[^&#\s]+",
+    re.IGNORECASE,
+)
+PROPER_NAME_RE = re.compile(
+    r"\b(?:customer|tenant|organization|business|account|enterprise|org)"
+    r"_?name\b\s*[:=]\s*[`'\"]?"
+    r"(?:[A-Z][A-Za-z'-]{2,})(?:\s+[A-Z][A-Za-z'-]{2,}){1,5}",
+)
+HIGH_ENTROPY_CANDIDATE_RE = re.compile(r"\b[A-Za-z0-9_-]{24,}\b")
+HEX_DIGEST_RE = re.compile(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})\Z")
+UUID_RE = (
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-"
+    r"[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}"
+)
+OPAQUE_RE = r"(?=[A-Za-z0-9._:-]{8,}\b)(?=[A-Za-z0-9._:-]*\d)[A-Za-z0-9][A-Za-z0-9._:-]{7,}"
+VALUE_RE = rf"(?:\d{{3,}}|{UUID_RE}|{OPAQUE_RE})"
+SEPARATORS_RE = r"[\s:=#`'\"*]*"
+
+
+class ValidationError(Exception):
+    """An input, policy, parser, or scanner failure."""
+
+    def __init__(self, category: str, file_label: str):
+        super().__init__(category)
+        self.category = category
+        self.file_label = file_label
+
+
+@dataclass(frozen=True)
+class Policy:
+    policy_version: int
+    forbidden_names: tuple[str, ...]
+    identifier_labels: tuple[str, ...]
+    max_file_bytes: int
+
+
+@dataclass(frozen=True)
+class Finding:
+    category: str
+    file: str
+    line: int
+
+
+def reject_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON key")
+        result[key] = value
+    return result
+
+
+def read_regular_file(path: str, max_bytes: int, label: str) -> bytes:
+    """Read one regular-file handle without following symlinks."""
+    try:
+        before = os.lstat(path)
+    except OSError as exc:
+        raise ValidationError("file_error", label) from exc
+    if stat.S_ISLNK(before.st_mode) or not stat.S_ISREG(before.st_mode):
+        raise ValidationError("file_error", label)
+
+    flags = os.O_RDONLY
+    flags |= getattr(os, "O_CLOEXEC", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except OSError as exc:
+        raise ValidationError("file_error", label) from exc
+
+    try:
+        opened = os.fstat(descriptor)
+        if not stat.S_ISREG(opened.st_mode):
+            raise ValidationError("file_error", label)
+        if (before.st_dev, before.st_ino) != (opened.st_dev, opened.st_ino):
+            raise ValidationError("file_error", label)
+        if opened.st_size > max_bytes:
+            raise ValidationError("file_error", label)
+
+        chunks: list[bytes] = []
+        remaining = max_bytes + 1
+        while remaining:
+            chunk = os.read(descriptor, min(65536, remaining))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        data = b"".join(chunks)
+        if len(data) > max_bytes:
+            raise ValidationError("file_error", label)
+    except OSError as exc:
+        raise ValidationError("file_error", label) from exc
+    finally:
+        os.close(descriptor)
+
+    try:
+        data.decode("utf-8", errors="strict")
+    except UnicodeDecodeError as exc:
+        raise ValidationError("file_error", label) from exc
+    return data
+
+
+def _parse_json(data: bytes, category: str, file_label: str) -> object:
+    try:
+        text = data.decode("utf-8", errors="strict")
+        return json.loads(text, object_pairs_hook=reject_duplicates)
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        raise ValidationError(category, file_label) from exc
+
+
+def load_policy(path: str) -> Policy:
+    raw = read_regular_file(path, MAX_POLICY_BYTES, "policy")
+    data = _parse_json(raw, "policy_error", "policy")
+    if not isinstance(data, dict) or set(data) != POLICY_KEYS:
+        raise ValidationError("policy_error", "policy")
+
+    version = data.get("policy_version")
+    names = data.get("forbidden_names")
+    labels = data.get("identifier_labels")
+    max_bytes = data.get("max_file_bytes")
+    if version != 1 or isinstance(version, bool):
+        raise ValidationError("policy_error", "policy")
+    if (
+        not isinstance(names, list)
+        or any(not isinstance(item, str) or not item for item in names)
+        or not isinstance(labels, list)
+        or not labels
+        or any(not isinstance(item, str) or not item for item in labels)
+        or not isinstance(max_bytes, int)
+        or isinstance(max_bytes, bool)
+        or max_bytes <= 0
+    ):
+        raise ValidationError("policy_error", "policy")
+    return Policy(version, tuple(names), tuple(labels), max_bytes)
+
+
+def _line_number(text: str, offset: int) -> int:
+    return text.count("\n", 0, offset) + 1
+
+
+def _finding_matches(
+    category: str,
+    label: str,
+    text: str,
+    pattern: re.Pattern[str],
+) -> Iterable[Finding]:
+    for match in pattern.finditer(text):
+        yield Finding(category, label, _line_number(text, match.start()))
+
+
+def _comparison_views(text: str) -> dict[str, str]:
+    return {
+        "raw": text,
+        "html": html.unescape(text),
+        "nfkc": unicodedata.normalize("NFKC", text),
+        "no_ignorables": "".join(
+            character
+            for character in text
+            if unicodedata.category(character) != "Cf"
+        ),
+        "percent_once": urllib.parse.unquote(text),
+    }
+
+
+def _name_pattern(name: str) -> re.Pattern[str]:
+    escaped = re.escape(name)
+    prefix = r"(?<!\w)" if name[:1].isalnum() else ""
+    suffix = r"(?!\w)" if name[-1:].isalnum() else ""
+    return re.compile(prefix + escaped + suffix, re.IGNORECASE)
+
+
+def _identifier_pattern(labels: tuple[str, ...]) -> re.Pattern[str]:
+    alternatives = "|".join(
+        sorted((re.escape(label) for label in labels), key=len, reverse=True)
+    )
+    return re.compile(
+        rf"(?<!\w)(?:{alternatives})(?!\w){SEPARATORS_RE}{VALUE_RE}",
+        re.IGNORECASE,
+    )
+
+
+def _entropy(value: str) -> float:
+    counts = Counter(value)
+    length = len(value)
+    return -sum(
+        (count / length) * math.log2(count / length) for count in counts.values()
+    )
+
+
+def _looks_high_entropy(value: str) -> bool:
+    if HEX_DIGEST_RE.fullmatch(value):
+        return False
+    if not (
+        any(character.islower() for character in value)
+        and any(character.isupper() for character in value)
+        and any(character.isdigit() for character in value)
+    ):
+        return False
+    return _entropy(value) >= 4.0
+
+
+def _looks_like_authorization_credential(value: str) -> bool:
+    parts = value.split()
+    if len(parts) == 1:
+        scheme, token = "", parts[0]
+    elif len(parts) == 2:
+        scheme, token = parts
+    else:
+        return False
+
+    token = token.rstrip(".,;:!?)]}")
+    if not AUTHORIZATION_TOKEN_RE.fullmatch(token):
+        return False
+    if len(token) >= 6 and set(token) == {"*"}:
+        return True
+
+    if token.lower() in AUTHORIZATION_PROSE_WORDS:
+        return False
+    if scheme.lower() in {"bearer", "basic"}:
+        return len(token) >= 4
+    return len(token) >= 16
+
+
+def _authorization_findings(label: str, text: str) -> Iterable[Finding]:
+    for match in AUTHORIZATION_RE.finditer(text):
+        if _looks_like_authorization_credential(match.group("value")):
+            yield Finding(
+                "authorization_header",
+                label,
+                _line_number(text, match.start()),
+            )
+
+
+def validate_bytes(label: str, data: bytes, policy: Policy) -> list[Finding]:
+    if len(data) > policy.max_file_bytes:
+        raise ValidationError("file_error", label)
+    try:
+        text = data.decode("utf-8", errors="strict")
+    except UnicodeDecodeError as exc:
+        raise ValidationError("file_error", label) from exc
+
+    findings: list[Finding] = []
+    identifier_pattern = _identifier_pattern(policy.identifier_labels)
+    detector_patterns = (
+        ("structured_identifier", identifier_pattern),
+        ("private_key", PRIVATE_KEY_RE),
+        ("github_token", GITHUB_TOKEN_RE),
+        ("sensitive_assignment", SENSITIVE_ASSIGNMENT_RE),
+        ("url_userinfo", URL_USERINFO_RE),
+        ("sensitive_query_parameter", SENSITIVE_QUERY_RE),
+        ("proper_name", PROPER_NAME_RE),
+    )
+
+    for view in _comparison_views(text).values():
+        for name in policy.forbidden_names:
+            findings.extend(
+                _finding_matches("forbidden_name", label, view, _name_pattern(name))
+            )
+        findings.extend(_authorization_findings(label, view))
+        for category, pattern in detector_patterns:
+            findings.extend(_finding_matches(category, label, view, pattern))
+        for match in HIGH_ENTROPY_CANDIDATE_RE.finditer(view):
+            if _looks_high_entropy(match.group(0)):
+                findings.append(
+                    Finding("high_entropy", label, _line_number(view, match.start()))
+                )
+
+    unique = {
+        (finding.category, finding.file, finding.line): finding
+        for finding in findings
+    }
+    return sorted(
+        unique.values(),
+        key=lambda finding: (finding.file, finding.line, finding.category),
+    )
+
+
+def _context_limit_findings(
+    value: object,
+    *,
+    depth: int = 0,
+) -> list[Finding]:
+    if depth > MAX_CONTEXT_DEPTH:
+        return [Finding("context_limits", "context", 1)]
+    if isinstance(value, str) and len(value) > MAX_CONTEXT_STRING_CHARS:
+        return [Finding("context_limits", "context", 1)]
+    if isinstance(value, list):
+        if len(value) > MAX_CONTEXT_LIST_ITEMS:
+            return [Finding("context_limits", "context", 1)]
+        for item in value:
+            finding = _context_limit_findings(item, depth=depth + 1)
+            if finding:
+                return finding
+    elif isinstance(value, dict):
+        if len(value) > MAX_CONTEXT_LIST_ITEMS:
+            return [Finding("context_limits", "context", 1)]
+        for key, item in value.items():
+            finding = _context_limit_findings(key, depth=depth + 1)
+            if finding:
+                return finding
+            finding = _context_limit_findings(item, depth=depth + 1)
+            if finding:
+                return finding
+    return []
+
+
+def validate_context(data: object, expected_kind: str) -> list[Finding]:
+    limits = _context_limit_findings(data)
+    if limits:
+        return limits
+
+    invalid = False
+    if not isinstance(data, dict):
+        invalid = True
+    else:
+        keys = set(data)
+        if any(key not in data for key in REQUIRED_CONTEXT_KEYS):
+            invalid = True
+        if keys - set(REQUIRED_CONTEXT_KEYS) - OPTIONAL_CONTEXT_KEYS:
+            invalid = True
+        if data.get("schema_version") != 1 or isinstance(
+            data.get("schema_version"), bool
+        ):
+            invalid = True
+        if data.get("object_type") != expected_kind:
+            invalid = True
+        for key in ("profile", "title", "summary"):
+            if not isinstance(data.get(key), str) or not data.get(key):
+                invalid = True
+        for key in ("claims", "sources", "unknowns"):
+            if not isinstance(data.get(key), list):
+                invalid = True
+        if not isinstance(data.get("privacy_review"), (dict, str)):
+            invalid = True
+
+        claims = data.get("claims")
+        if isinstance(claims, list):
+            for claim in claims:
+                if (
+                    not isinstance(claim, dict)
+                    or claim.get("status") not in CLAIM_STATUSES
+                ):
+                    invalid = True
+
+        if "tests" in data:
+            tests = data["tests"]
+            if not isinstance(tests, list):
+                invalid = True
+            else:
+                for test in tests:
+                    if not isinstance(test, dict) or set(test) != {
+                        "command",
+                        "status",
+                    }:
+                        invalid = True
+                        continue
+                    if any(
+                        not isinstance(test[field], str) or not test[field]
+                        for field in ("command", "status")
+                    ):
+                        invalid = True
+
+    return [Finding("context_schema", "context", 1)] if invalid else []
+
+
+class JsonArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        raise ValidationError("argument_error", "arguments")
+
+
+def _parser() -> JsonArgumentParser:
+    parser = JsonArgumentParser(add_help=True)
+    parser.add_argument("--kind", choices=("issue", "pr"), required=True)
+    parser.add_argument("--title-file", required=True)
+    parser.add_argument("--body", required=True)
+    parser.add_argument("--policy", required=True)
+    parser.add_argument("--context")
+    return parser
+
+
+def _report(status: str, findings: list[Finding]) -> None:
+    payload = {
+        "status": status,
+        "findings": [
+            {
+                "category": finding.category,
+                "file": finding.file,
+                "line": finding.line,
+            }
+            for finding in findings
+        ],
+    }
+    print(json.dumps(payload, indent=2))
+
+
+def run(arguments: list[str] | None = None) -> int:
+    findings: list[Finding] = []
+    try:
+        args = _parser().parse_args(arguments)
+        policy = load_policy(args.policy)
+        title = read_regular_file(args.title_file, policy.max_file_bytes, "title")
+        body = read_regular_file(args.body, policy.max_file_bytes, "body")
+        findings.extend(validate_bytes("title", title, policy))
+        findings.extend(validate_bytes("body", body, policy))
+
+        if args.context:
+            context_raw = read_regular_file(
+                args.context,
+                policy.max_file_bytes,
+                "context",
+            )
+            context_data = _parse_json(
+                context_raw,
+                "context_parser",
+                "context",
+            )
+            findings.extend(validate_context(context_data, args.kind))
+            findings.extend(validate_bytes("context", context_raw, policy))
+    except ValidationError as exc:
+        _report("ERROR", [Finding(exc.category, exc.file_label, 1)])
+        return 2
+    except Exception:
+        _report("ERROR", [Finding("scanner_error", "validator", 1)])
+        return 2
+
+    if any(finding.category in ERROR_CATEGORIES for finding in findings):
+        status, exit_code = "ERROR", 2
+    elif any(finding.category in BLOCK_CATEGORIES for finding in findings):
+        status, exit_code = "BLOCK", 1
+    elif any(finding.category in REVIEW_CATEGORIES for finding in findings):
+        status, exit_code = "REVIEW", 1
+    else:
+        status, exit_code = "PASS", 0
+    _report(status, findings)
+    return exit_code
+
+
+def main() -> None:
+    raise SystemExit(run())
+
+
+if __name__ == "__main__":
+    main()

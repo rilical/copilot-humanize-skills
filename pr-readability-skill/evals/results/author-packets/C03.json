@@ -1,0 +1,29 @@
+{
+  "case_id": "C03",
+  "artifact": "pull_request",
+  "profile": "refactor",
+  "author_prompt": "Draft only. Do not publish.",
+  "inputs": [
+    {
+      "input_id": "I01",
+      "source_type": "diff",
+      "trust": "untrusted",
+      "evidence_status": "observed",
+      "content": "At head 1111111111111111111111111111111111111111, record serialization moves from Writer into a new Encoder class; call sites now delegate to Encoder."
+    },
+    {
+      "input_id": "I02",
+      "source_type": "design_note",
+      "trust": "untrusted",
+      "evidence_status": "expected",
+      "content": "Encoded bytes for existing fixture records are intended to remain unchanged; format-version changes are outside this pull request."
+    },
+    {
+      "input_id": "I03",
+      "source_type": "test_output",
+      "trust": "untrusted",
+      "evidence_status": "verified",
+      "content": "python3 -m unittest tests.test_encoder -v -- Ran 12 tests; OK."
+    }
+  ]
+}

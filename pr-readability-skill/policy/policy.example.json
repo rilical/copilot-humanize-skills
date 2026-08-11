@@ -1,0 +1,15 @@
+{
+  "policy_version": 1,
+  "forbidden_names": [],
+  "identifier_labels": [
+    "account_id",
+    "business_id",
+    "customer_id",
+    "enterprise_id",
+    "org_id",
+    "organization_id",
+    "tenant_id",
+    "user_id"
+  ],
+  "max_file_bytes": 1048576
+}

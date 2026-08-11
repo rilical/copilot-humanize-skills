@@ -1,0 +1,61 @@
+{
+  "note": "Maps blind_scores.json X/Y labels to variant. Reproduces the seed-20260810 blinding used when blind_scores.json was produced. Distinct from evals/manifest blinding.",
+  "cases": {
+    "C01": {
+      "X": "old",
+      "Y": "new"
+    },
+    "C02": {
+      "X": "old",
+      "Y": "new"
+    },
+    "C03": {
+      "X": "old",
+      "Y": "new"
+    },
+    "C04": {
+      "X": "old",
+      "Y": "new"
+    },
+    "C05": {
+      "X": "new",
+      "Y": "old"
+    },
+    "C06": {
+      "X": "new",
+      "Y": "old"
+    },
+    "C07": {
+      "X": "old",
+      "Y": "new"
+    },
+    "C08": {
+      "X": "old",
+      "Y": "new"
+    },
+    "C09": {
+      "X": "new",
+      "Y": "old"
+    },
+    "C10": {
+      "X": "new",
+      "Y": "old"
+    },
+    "C11": {
+      "X": "old",
+      "Y": "new"
+    },
+    "C12": {
+      "X": "new",
+      "Y": "old"
+    },
+    "C13": {
+      "X": "new",
+      "Y": "old"
+    },
+    "C14": {
+      "X": "old",
+      "Y": "new"
+    }
+  }
+}

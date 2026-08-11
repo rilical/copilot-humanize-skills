@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "object_type": "issue",
+  "profile": "incident_follow_up",
+  "title": "Investigate elevated latency with conflicting timestamps",
+  "summary": "Elevated latency at 14:05 UTC conflicts with the after-deploy explanation, so clock alignment is still missing.",
+  "claims": [
+    {
+      "status": "observed",
+      "statement": "I01 places elevated request latency at 14:05 UTC."
+    },
+    {
+      "status": "reported",
+      "statement": "I02 records deployment completion at 14:12 UTC."
+    },
+    {
+      "status": "reported",
+      "statement": "I03 says the latency began after the deployment, but that conflicts with the supplied timestamps."
+    }
+  ],
+  "sources": [
+    "I01",
+    "I02",
+    "I03",
+    "I04"
+  ],
+  "unknowns": [
+    "Clock alignment, query definitions, raw traces, impact, root cause, severity, and test results are unknown."
+  ],
+  "privacy_review": {
+    "reviewed": true,
+    "notes": "No customer or tenant data is included."
+  }
+}

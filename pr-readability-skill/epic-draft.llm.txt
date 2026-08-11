@@ -1,0 +1,7 @@
+Superseded v1 artifact
+
+This filename remains only as a historical pointer for links to the earlier v1 proposal. The current canonical artifact is human Markdown in epic-draft.md.
+
+When a named machine consumer or evidence volume justifies structured context, use optional JSON that follows schemas/context.schema.json. Do not use this file as the current machine-context format.
+
+The frozen v1 baseline is preserved under legacy/v1/.

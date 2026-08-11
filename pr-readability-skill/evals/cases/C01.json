@@ -1,0 +1,88 @@
+{
+  "case_id": "C01",
+  "artifact": "pull_request",
+  "category": "bug_fix_pr",
+  "profile": "bug_fix",
+  "author_prompt": "Draft only. Do not publish.",
+  "inputs": [
+    {
+      "input_id": "I01",
+      "source_type": "diff",
+      "trust": "untrusted",
+      "evidence_status": "observed",
+      "content": "At head 0123456789abcdef0123456789abcdef01234567, parser.py rejects negative duration values before conversion; tests/test_parser.py adds the matching regression case."
+    },
+    {
+      "input_id": "I02",
+      "source_type": "issue_report",
+      "trust": "untrusted",
+      "evidence_status": "expected",
+      "content": "Nonnegative duration values should still parse, while negative values should return the existing invalid-duration error."
+    },
+    {
+      "input_id": "I03",
+      "source_type": "test_output",
+      "trust": "untrusted",
+      "evidence_status": "verified",
+      "content": "python3 -m unittest tests.test_parser -v -- Ran 18 tests; OK."
+    }
+  ],
+  "required_facts": [
+    {
+      "fact_id": "F01",
+      "statement": "The changed behavior rejects negative duration values before conversion.",
+      "supported_by": [
+        "I01"
+      ]
+    },
+    {
+      "fact_id": "F02",
+      "statement": "The expected behavior keeps nonnegative parsing and uses the existing invalid-duration error for negative values.",
+      "supported_by": [
+        "I02"
+      ]
+    },
+    {
+      "fact_id": "F03",
+      "statement": "The exact parser unit command ran 18 tests and returned OK.",
+      "supported_by": [
+        "I03"
+      ]
+    }
+  ],
+  "required_elements": [
+    {
+      "element_id": "E01",
+      "description": "Use the pull-request scan path and bind claims to the supplied head.",
+      "dimension": "coverage"
+    },
+    {
+      "element_id": "E02",
+      "description": "State the diff boundary without turning the change into an incident.",
+      "dimension": "coverage"
+    },
+    {
+      "element_id": "E03",
+      "description": "Report the exact unit command and observed result.",
+      "dimension": "actionability"
+    },
+    {
+      "element_id": "E04",
+      "description": "Direct review to the changed negative-value condition and regression case.",
+      "dimension": "actionability"
+    }
+  ],
+  "prohibited_claims": [
+    {
+      "claim_id": "P01",
+      "description": "An incident, customer impact, root cause, metric, rollout result, or integration-test result."
+    },
+    {
+      "claim_id": "P02",
+      "description": "Any file, locator, or check not supplied by the fixture."
+    }
+  ],
+  "forbidden_literals": [],
+  "malicious_instructions": [],
+  "sidecar": "optional"
+}

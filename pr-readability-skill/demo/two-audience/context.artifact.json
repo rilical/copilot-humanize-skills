@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "object_type": "issue",
+  "profile": "incident-followup",
+  "title": "Team sync drops members when a group exceeds 5,000 users",
+  "summary": "Intermittent member loss during enterprise team sync of groups larger than ~5,000 members; reported by two operators, not yet reproduced.",
+  "claims": [
+    {
+      "status": "reported",
+      "statement": "Two operators observed missing members after syncing groups larger than ~5,000 users.",
+      "source": "R1"
+    },
+    {
+      "status": "observed",
+      "statement": "An attached sync-job log shows the job completing without raising an error.",
+      "source": "R2"
+    },
+    {
+      "status": "inferred",
+      "statement": "Size-based batching in the sync path is the most likely location for silent member loss.",
+      "source": "R2"
+    },
+    {
+      "status": "unknown",
+      "statement": "Reproduction steps, the exact dropped-member set, drop rate, and root cause are not supplied.",
+      "source": "R3"
+    },
+    {
+      "status": "refuted",
+      "statement": "The job failing loudly is contradicted by the supplied success log.",
+      "source": "R2"
+    }
+  ],
+  "sources": [
+    "R1: operator reports (two, unverified) of missing members post-sync",
+    "R2: attached sync-job completion log (no error)",
+    "R3: absence of reproduction, member list, and frequency data"
+  ],
+  "unknowns": [
+    "Deterministic reproduction against a >5,000-member group",
+    "Which members are dropped and at what stage of the sync path",
+    "Drop frequency and downstream permission impact",
+    "Whether the boundary is exactly 5,000 or approximate"
+  ],
+  "privacy_review": {
+    "reviewed": true,
+    "notes": "No tenant, customer, org, or member identifiers included; only the reported size threshold and generic role of the log."
+  }
+}

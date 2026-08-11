@@ -1,0 +1,1 @@
+Investigate a loading indicator that lingered after Export

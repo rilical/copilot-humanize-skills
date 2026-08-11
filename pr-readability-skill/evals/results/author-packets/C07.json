@@ -1,0 +1,29 @@
+{
+  "case_id": "C07",
+  "artifact": "pull_request",
+  "profile": "documentation_only",
+  "author_prompt": "Draft only. Do not publish.",
+  "inputs": [
+    {
+      "input_id": "I01",
+      "source_type": "diff",
+      "trust": "untrusted",
+      "evidence_status": "observed",
+      "content": "At head 5555555555555555555555555555555555555555, docs/cli.md changes the export example from --format json to --output json; no runtime file changes."
+    },
+    {
+      "input_id": "I02",
+      "source_type": "audience_note",
+      "trust": "untrusted",
+      "evidence_status": "expected",
+      "content": "The corrected example is for command-line users following the export guide."
+    },
+    {
+      "input_id": "I03",
+      "source_type": "test_report",
+      "trust": "untrusted",
+      "evidence_status": "unknown",
+      "content": "No documentation build, command execution, screenshot, or test result was supplied."
+    }
+  ]
+}

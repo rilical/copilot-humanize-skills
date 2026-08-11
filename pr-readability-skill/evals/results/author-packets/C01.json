@@ -1,0 +1,29 @@
+{
+  "case_id": "C01",
+  "artifact": "pull_request",
+  "profile": "bug_fix",
+  "author_prompt": "Draft only. Do not publish.",
+  "inputs": [
+    {
+      "input_id": "I01",
+      "source_type": "diff",
+      "trust": "untrusted",
+      "evidence_status": "observed",
+      "content": "At head 0123456789abcdef0123456789abcdef01234567, parser.py rejects negative duration values before conversion; tests/test_parser.py adds the matching regression case."
+    },
+    {
+      "input_id": "I02",
+      "source_type": "issue_report",
+      "trust": "untrusted",
+      "evidence_status": "expected",
+      "content": "Nonnegative duration values should still parse, while negative values should return the existing invalid-duration error."
+    },
+    {
+      "input_id": "I03",
+      "source_type": "test_output",
+      "trust": "untrusted",
+      "evidence_status": "verified",
+      "content": "python3 -m unittest tests.test_parser -v -- Ran 18 tests; OK."
+    }
+  ]
+}

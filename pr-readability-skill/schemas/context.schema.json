@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "context.schema.json",
+  "title": "Draft readability context",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "object_type",
+    "profile",
+    "title",
+    "summary",
+    "claims",
+    "sources",
+    "unknowns",
+    "privacy_review"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "object_type": {
+      "enum": [
+        "issue",
+        "pr"
+      ]
+    },
+    "profile": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100000
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100000
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100000
+    },
+    "claims": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "enum": [
+              "observed",
+              "verified",
+              "reported",
+              "inferred",
+              "expected",
+              "unknown",
+              "refuted"
+            ]
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "sources": {
+      "type": "array",
+      "maxItems": 1000
+    },
+    "unknowns": {
+      "type": "array",
+      "maxItems": 1000
+    },
+    "privacy_review": {
+      "oneOf": [
+        {
+          "type": "object"
+        },
+        {
+          "type": "string",
+          "maxLength": 100000
+        }
+      ]
+    },
+    "tests": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "command",
+          "status"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100000
+          },
+          "status": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100000
+          }
+        }
+      }
+    },
+    "risk": {},
+    "rollout": {}
+  }
+}

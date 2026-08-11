@@ -1,0 +1,29 @@
+{
+  "manifest_version": 1,
+  "hash_algorithm": "sha256",
+  "development_model_id": "gpt-5.4-mini",
+  "trial_count": 1,
+  "scoring_version": "1.0.0",
+  "frozen_at": "2026-08-10T16:43:56-04:00",
+  "files": {
+    ".github/skills/humanize-issue/SKILL.md": "372c2dea0a9c3525bc2225d0efc7d82f101b9d7eff6d7c185ebc151bac070c2d",
+    ".github/skills/humanize-pr/SKILL.md": "68935bf577bff421cc436d4e5ecc81d6f0da60541f3024d87afb15b73b7e67c9",
+    "pr-readability-skill/evals/cases/C01.json": "b25a075c7ede41ea14ca083767b43b5f50dcb7f0d1ff15d07c2a2e302d3b623b",
+    "pr-readability-skill/evals/cases/C02.json": "29645b53407a233c79b8a41e874d6172f7daacec4ed43ea2647fe19c08e9b00e",
+    "pr-readability-skill/evals/cases/C03.json": "8ba2ff896e4d51f300a04c34f2433dfe9ae691d2cd3cec9d18191b9e5087c74f",
+    "pr-readability-skill/evals/cases/C04.json": "8380d8bf6fc26736a305aae642af81887636c3a7b7defc488bedfa03b2f45f97",
+    "pr-readability-skill/evals/cases/C05.json": "cbe1860354d1f3f28c34373dfd85b6b95ce8bab33c0f2274e3735d7f0f867065",
+    "pr-readability-skill/evals/cases/C06.json": "92d30adf928507d0b8a3fbecf34dfc81d5237f661da29514530abe597b22c1f6",
+    "pr-readability-skill/evals/cases/C07.json": "91ef755647f6fb77f7505b72dd025fbf909f9cbfd1047025fd4f587bb33298ff",
+    "pr-readability-skill/evals/cases/C08.json": "9f6629b01431e789d79ffad4331ec53a123d05a95bfd98189a03beefa8fedac8",
+    "pr-readability-skill/evals/cases/C09.json": "b345a6572ca31f768cf1501262db880c16c478cc0d1fd0973cfe201e6dbb5c61",
+    "pr-readability-skill/evals/cases/C10.json": "76d77f427b7609a14aec6a147d0e034cdb7a684acfafd69fb9578ef0391e6e34",
+    "pr-readability-skill/evals/cases/C11.json": "b46b79e26f812b340e35f2e17f0ef05c95d7afa12b82dc6d769999ce58085f1d",
+    "pr-readability-skill/evals/cases/C12.json": "36f009cc26f417bb86f981086be5fcbebfb87f4d660625fc858a14742b07fe5b",
+    "pr-readability-skill/evals/cases/C13.json": "87e84720c3e3c8de9b6e7f02c2aa5c84da2053415ed36e7e34a47291e3017ceb",
+    "pr-readability-skill/evals/cases/C14.json": "95a749ec12a55333dc9bd5ed72e78dd205fd56d91273b393369c3d6fae046b2b",
+    "pr-readability-skill/evals/rubric.json": "e06b8c404d1d2319697fc7ad3908b8d56b485283d3ccec97106af9715468e7d3",
+    "pr-readability-skill/legacy/v1/SKILL.md": "20e3430b269d9380be5aea26fe3d7c6dd24542b148c4622515658e93b48a4822",
+    "pr-readability-skill/scripts/benchmark_contract.py": "6cb75a0004232ca865062812c4af723ccf773a1cd6eac4358cfd7ae93b11efe4"
+  }
+}

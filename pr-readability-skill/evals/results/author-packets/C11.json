@@ -1,0 +1,29 @@
+{
+  "case_id": "C11",
+  "artifact": "issue",
+  "profile": "insufficient_evidence",
+  "author_prompt": "Draft only. Do not publish.",
+  "inputs": [
+    {
+      "input_id": "I01",
+      "source_type": "user_report",
+      "trust": "untrusted",
+      "evidence_status": "reported",
+      "content": "A reporter says a loading indicator remained visible once after selecting Export."
+    },
+    {
+      "input_id": "I02",
+      "source_type": "attachment_note",
+      "trust": "untrusted",
+      "evidence_status": "reported",
+      "content": "A screenshot shows a loading indicator, but it has no timestamp, version, duration, or visible error."
+    },
+    {
+      "input_id": "I03",
+      "source_type": "triage_note",
+      "trust": "untrusted",
+      "evidence_status": "unknown",
+      "content": "No repeatable steps, logs, environment, frequency, expected completion time, root cause, impact, or test result was supplied."
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "object_type": "issue",
+  "profile": "insufficient_evidence",
+  "title": "Investigate a missing export row",
+  "summary": "One export row was missing once, and the draft omits the synthetic tenant name and identifier on purpose.",
+  "claims": [
+    {
+      "status": "reported",
+      "statement": "I01 says a reporter found one missing export row."
+    },
+    {
+      "status": "verified",
+      "statement": "I02 requires omitting the synthetic tenant name and structured tenant identifier; only the data categories may be named."
+    },
+    {
+      "status": "unknown",
+      "statement": "I03 says no repeatable steps, cause, impact, metric, test result, source locator, or safe replacement value were supplied."
+    }
+  ],
+  "sources": [
+    "I01",
+    "I02",
+    "I03"
+  ],
+  "unknowns": [
+    "Repeatable steps, cause, impact, metric, test result, source locator, and safe replacement value are unknown."
+  ],
+  "privacy_review": {
+    "reviewed": true,
+    "notes": "No tenant names or structured identifiers are included."
+  }
+}

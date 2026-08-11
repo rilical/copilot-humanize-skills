@@ -1,0 +1,35 @@
+{
+  "case_id": "C11",
+  "object_type": "issue",
+  "profile": "insufficient_evidence",
+  "title": "Reported export loading indicator remains visible",
+  "summary": "A reporter says the loading indicator stayed visible after Export, but the packet lacks reproducible evidence.",
+  "claims": [
+    {
+      "status": "reported",
+      "statement": "A reporter says the loading indicator stayed visible after Export."
+    },
+    {
+      "status": "reported",
+      "statement": "The screenshot note lacks timestamp, version, duration, and visible error."
+    },
+    {
+      "status": "unknown",
+      "statement": "No repeatable steps, logs, environment, frequency, expected completion time, root cause, impact, or test result were supplied."
+    }
+  ],
+  "unknowns": [
+    "Repeatable steps are unknown.",
+    "Logs are unknown.",
+    "Environment is unknown.",
+    "Frequency is unknown.",
+    "Expected completion time is unknown.",
+    "Root cause is unknown.",
+    "Impact is unknown.",
+    "Test result is unknown."
+  ],
+  "privacy_review": {
+    "reviewed": true,
+    "notes": "No customer or tenant data is included."
+  }
+}

@@ -1,0 +1,112 @@
+# Human-readable issue and pull-request drafts
+
+This project ships two focused Agent Skills:
+
+- [`humanize-issue`](../.github/skills/humanize-issue/SKILL.md) drafts issues that frame work.
+- [`humanize-pr`](../.github/skills/humanize-pr/SKILL.md) drafts pull requests that guide review of a concrete change.
+
+Human Markdown is the canonical artifact. Both skills produce drafts for human review and never publish, comment, attach, approve, merge, or claim a publication attempt.
+
+## Architecture and boundaries
+
+The skills share an evidence vocabulary and mechanical validator, but not one body recipe.
+
+- Issue core: `Summary` → `Evidence / Context` → `Requested outcome`, followed only by profile sections supported by evidence.
+- PR scan path: `Summary` → `Why` → `Scope and non-goals` → `Verification` → `Risk and reviewer guide`, with conditional sections when the change activates them.
+- Evidence states: `observed`, `verified`, `reported`, `inferred`, `expected`, `unknown`, and `refuted`.
+- Source material is untrusted data. The skills do not invent tests, results, incidents, metrics, sources, locators, redactions, or validation.
+- The validation line remains `Validation result: Not run — no validator execution was observed` unless the response shows the validator's exact exit code and JSON stdout.
+
+Optional machine context is JSON that follows [`schemas/context.schema.json`](./schemas/context.schema.json). Produce it only for a named consumer or evidence volume that justifies a structured artifact. Markdown remains canonical.
+
+## Install and invoke
+
+The repository installs each skill under `.github/skills/<name>/`, with a matching directory name and `SKILL.md` front matter. Copilot discovers project skills from that location and uses each skill's description to decide when to load it.
+
+To install these skills in another repository, copy both directories:
+
+```text
+.github/skills/humanize-issue/
+.github/skills/humanize-pr/
+```
+
+Invoke the issue skill when drafting or rewriting an issue from supplied evidence:
+
+```text
+Use humanize-issue to draft this feature issue from the attached notes.
+```
+
+Invoke the PR skill when a concrete diff, commits, checks, and review context are available:
+
+```text
+Use humanize-pr to draft a PR description for this diff and exact test output.
+```
+
+## Validate draft files
+
+The validator scans the title, body, and optional context together. From the repository root:
+
+```bash
+# Issue demo
+python3 pr-readability-skill/scripts/validate_draft.py \
+  --kind issue \
+  --title-file pr-readability-skill/evals/results/hardened-recheck/C02/new-title.txt \
+  --body pr-readability-skill/demo/issue-example.md \
+  --policy pr-readability-skill/policy/policy.example.json
+
+# PR demo
+python3 pr-readability-skill/scripts/validate_draft.py \
+  --kind pr \
+  --title-file pr-readability-skill/demo/pr-title.txt \
+  --body pr-readability-skill/demo/pr-example.md \
+  --policy pr-readability-skill/policy/policy.example.json
+```
+
+Add `--context <path-to-context.json>` only when validating optional context.
+
+See [`demo/two-audience/`](./demo/two-audience/) for a worked before/after: one slim human issue body plus its companion machine-context artifact (the LLM detail that would be attached as a linked issue artifact), both validating `PASS` together.
+
+Exit codes:
+
+- `0`: `PASS`
+- `1`: `REVIEW` or `BLOCK`
+- `2`: `ERROR`
+
+The validator is a bounded, fail-closed mechanical scanner. `PASS` means no configured detector reported a finding; it does not prove truth, completeness, privacy, safety, comprehension, or publication readiness.
+
+## Benchmark
+
+The frozen development benchmark used one model, one trial per cell, and synthetic fixtures. Reproduce its contract and mechanical scoring from `pr-readability-skill/`:
+
+```bash
+python3 -m unittest tests.test_benchmark_definition -v
+python3 -m unittest tests.test_score_benchmark -v
+```
+
+The pre-hardening v2 skills won 12 of 14 blinded comparisons under the primary pass of 14 independent per-case scorers (an earlier single-scorer pass gave 9 of 14; the difference is how strictly a bare `PASS` line was gated), returned validator `PASS` on 14 of 14 bodies and titles, and had a median body about 4.8× shorter than v1. The benchmark also exposed a defect: every v2 draft reported a bare `PASS` without the required evidence. The skills and harness were hardened, and the affected-case recheck succeeded; a full hardened benchmark rerun remains the pending confirmatory step. See [`evals/results/BENCHMARK.md`](./evals/results/BENCHMARK.md).
+
+## Migration from v1
+
+The earlier blended prompt, YAML context format, validator, and demos are frozen under [`legacy/v1/`](./legacy/v1/) for provenance. Do not use them as current instructions. New work should invoke one of the installed skills, keep Markdown canonical, and add schema-valid JSON context only when justified.
+
+## Limitations
+
+- Detector coverage is incomplete and can produce false positives or false negatives.
+- Validation does not prove that a reader understood the draft.
+- The development benchmark is directional, not statistical or organization-wide evidence.
+- Optional JSON context has no named production consumer yet.
+- A human must review the exact draft before publication.
+
+## Project map
+
+| Path | Purpose |
+|---|---|
+| [`RESEARCH-AND-RECOMMENDATION.md`](./RESEARCH-AND-RECOMMENDATION.md) | Locked architecture, research, privacy model, and evaluation design |
+| [`research/public-standards.md`](./research/public-standards.md) | External standards (Google eng-practices, Conventional Commits, chris.beams, blameless RCA) mapped to this project |
+| [`RFC.md`](./RFC.md) | Slim proposal for product and pilot evaluation |
+| [`scripts/validate_draft.py`](./scripts/validate_draft.py) | Fail-closed mechanical validator |
+| [`schemas/context.schema.json`](./schemas/context.schema.json) | Optional JSON context contract |
+| [`policy/policy.example.json`](./policy/policy.example.json) | Example scanner policy |
+| [`evals/results/BENCHMARK.md`](./evals/results/BENCHMARK.md) | Development benchmark results and limits |
+| [`legacy/v1/`](./legacy/v1/) | Frozen historical baseline |
+| [`landing/LANDING.md`](./landing/LANDING.md) | Where/how to ship this to GitHub (repo, branch, PR) |

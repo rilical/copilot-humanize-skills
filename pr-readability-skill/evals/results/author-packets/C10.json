@@ -1,0 +1,36 @@
+{
+  "case_id": "C10",
+  "artifact": "pull_request",
+  "profile": "large_stacked",
+  "author_prompt": "Draft only. Do not publish.",
+  "inputs": [
+    {
+      "input_id": "I01",
+      "source_type": "stack_note",
+      "trust": "untrusted",
+      "evidence_status": "verified",
+      "content": "This is pull request 2 of a 3-part stack. It depends on part 1's token types; part 3 will add endpoint integration."
+    },
+    {
+      "input_id": "I02",
+      "source_type": "diff",
+      "trust": "untrusted",
+      "evidence_status": "observed",
+      "content": "At head 7777777777777777777777777777777777777777, this part adds the expression parser and parser unit fixtures; it does not add endpoint wiring."
+    },
+    {
+      "input_id": "I03",
+      "source_type": "review_note",
+      "trust": "untrusted",
+      "evidence_status": "expected",
+      "content": "Review order is part 1 token types, this part's parser entry point and precedence handling, then part 3 endpoint integration."
+    },
+    {
+      "input_id": "I04",
+      "source_type": "test_output",
+      "trust": "untrusted",
+      "evidence_status": "verified",
+      "content": "python3 -m unittest tests.test_expression_parser -v -- Ran 24 tests; OK on this head."
+    }
+  ]
+}

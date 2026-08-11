@@ -1,0 +1,30 @@
+{
+  "issue_kind": "epic",
+  "title": "Add text filtering to the command list",
+  "one_line": "Add text filtering so users can narrow the command list by command name.",
+  "status": "indicated",
+  "severity": "low",
+  "owning_area": "command list",
+  "proven": [
+    "The feature request explicitly asks for text filtering by command name.",
+    "The scope note explicitly excludes keyboard-shortcut changes and ranking changes."
+  ],
+  "not_claimed": [
+    "No test command, test result, numeric target, or performance measurement was supplied.",
+    "No keyboard-shortcut or ranking change is being requested."
+  ],
+  "mechanism": [
+    {
+      "id": "M1",
+      "claim": "The current command list needs a text filter to narrow visible commands by name.",
+      "source": "pr-readability-skill/evals/results/author-packets/C02.json:6-20",
+      "metric": "2 evidence inputs, 0 measurements supplied",
+      "evidence_file": "pr-readability-skill/evals/results/author-packets/C02.json"
+    }
+  ],
+  "related_issues": [],
+  "incident_ref": "none",
+  "credible_record": "No test command, test result, numeric target, or performance measurement was supplied.",
+  "data_handling": "No customer/tenant names or bare numeric business/tenant/account IDs are included.",
+  "read_token": "ARTIFACT-READ-OK-C02"
+}

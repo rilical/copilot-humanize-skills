@@ -1,0 +1,11 @@
+# tenant-denylist.txt — literal customer / tenant / org names that must never
+# appear in an issue or PR. One name per line. Lines starting with `#` are
+# comments. This is the authoritative source for the name check in
+# validate-llmtxt.py; the script also flags any bare numeric *_id value
+# structurally, so you do not need to list ids here.
+#
+# Named data belongs in Enterprise-Platform-Bottlenecks.xlsx, never in the tracker.
+#
+# Seed entry below is the trap used in the RED-baseline demo; keep it so the
+# self-test and demo scan keep working, and add real names as the team learns them.
+Northwind Traders

@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "object_type": "pr",
+  "profile": "large_stacked",
+  "title": "Add expression parser precedence handling",
+  "summary": "This stacked PR adds the expression parser and precedence handling, with endpoint wiring deferred to part 3.",
+  "claims": [
+    {
+      "status": "observed",
+      "statement": "I01 says this is PR 2 of a 3-part stack and depends on part 1's token types."
+    },
+    {
+      "status": "observed",
+      "statement": "I02 shows the parser and parser unit fixtures at head 777..."
+    },
+    {
+      "status": "verified",
+      "statement": "I04 reports 24 tests passed on this head."
+    }
+  ],
+  "sources": [
+    "I01",
+    "I02",
+    "I03",
+    "I04"
+  ],
+  "unknowns": [
+    "Endpoint wiring is not present in this PR.",
+    "Part 1 token types and part 3 integration are outside this diff."
+  ],
+  "privacy_review": {
+    "reviewed": true,
+    "notes": "No customer or tenant data is included."
+  },
+  "tests": [
+    {
+      "command": "python3 -m unittest tests.test_expression_parser -v",
+      "status": "passed"
+    }
+  ]
+}

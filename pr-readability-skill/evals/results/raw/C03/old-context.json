@@ -1,0 +1,45 @@
+{
+  "issue_kind": "epic",
+  "title": "Move record serialization into Encoder",
+  "one_line": "Move record serialization out of Writer and into Encoder without changing existing fixture bytes.",
+  "status": "indicated",
+  "severity": "low",
+  "owning_area": "serialization / records",
+  "proven": [
+    "Record serialization now lives in Encoder and call sites delegate to it (C03 I01).",
+    "The encoder test suite passes 12 tests (C03 I03)."
+  ],
+  "not_claimed": [
+    "Not claiming fixture bytes were re-verified in this packet.",
+    "Not claiming any format-version change.",
+    "Not claiming a behavior change beyond the refactor."
+  ],
+  "mechanism": [
+    {
+      "id": "M1_extraction",
+      "claim": "serialization responsibility moved from Writer to Encoder",
+      "source": "pr-readability-skill/evals/results/author-packets/C03.json; I01",
+      "metric": "1 new Encoder path",
+      "evidence_file": "pr-readability-skill/evals/results/author-packets/C03.json"
+    },
+    {
+      "id": "M2_fixture_intent",
+      "claim": "existing fixture bytes are intended to stay unchanged",
+      "source": "pr-readability-skill/evals/results/author-packets/C03.json; I02",
+      "metric": "0 format-version changes requested",
+      "evidence_file": "pr-readability-skill/evals/results/author-packets/C03.json"
+    },
+    {
+      "id": "M3_tests",
+      "claim": "the new Encoder path is covered by tests",
+      "source": "pr-readability-skill/evals/results/author-packets/C03.json; I03",
+      "metric": "12 unit tests; OK",
+      "evidence_file": "pr-readability-skill/evals/results/author-packets/C03.json"
+    }
+  ],
+  "related_issues": [],
+  "incident_ref": "none",
+  "credible_record": "pr-readability-skill/evals/results/author-packets/C03.json; python3 -m unittest tests.test_encoder -v",
+  "data_handling": "no customer/tenant names in this pull request; named data stays in Enterprise-Platform-Bottlenecks.xlsx",
+  "read_token": "ARTIFACT-READ-OK-record-encoder-refactor"
+}

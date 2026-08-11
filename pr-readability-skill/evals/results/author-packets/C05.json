@@ -1,0 +1,36 @@
+{
+  "case_id": "C05",
+  "artifact": "pull_request",
+  "profile": "database_migration",
+  "author_prompt": "Draft only. Do not publish.",
+  "inputs": [
+    {
+      "input_id": "I01",
+      "source_type": "diff",
+      "trust": "untrusted",
+      "evidence_status": "observed",
+      "content": "At head 3333333333333333333333333333333333333333, migration 0042 adds a nullable timezone field to profiles; the reader keeps treating a missing value as UTC."
+    },
+    {
+      "input_id": "I02",
+      "source_type": "deployment_note",
+      "trust": "untrusted",
+      "evidence_status": "expected",
+      "content": "The supplied sequence is schema first, then the reader change; backfill and field enforcement are outside this pull request."
+    },
+    {
+      "input_id": "I03",
+      "source_type": "test_output",
+      "trust": "untrusted",
+      "evidence_status": "verified",
+      "content": "python3 tools/lint_migrations.py 0042 -- PASS."
+    },
+    {
+      "input_id": "I04",
+      "source_type": "test_report",
+      "trust": "untrusted",
+      "evidence_status": "unknown",
+      "content": "Application compatibility tests are pending; rollback was not run; no database engine, lock, duration, or row-count evidence was supplied."
+    }
+  ]
+}

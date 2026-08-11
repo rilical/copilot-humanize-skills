@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "object_type": "issue",
+  "profile": "incident_follow_up",
+  "title": "Investigate a request stall from 10:12 to 10:19 UTC",
+  "summary": "Requests stalled for about 7 minutes; the supplied log slice shows upstream timeouts but no cause or impact.",
+  "claims": [
+    {
+      "status": "reported",
+      "statement": "I01 reports stalled requests at 10:12 UTC and normal flow at 10:19 UTC."
+    },
+    {
+      "status": "observed",
+      "statement": "I02 contains upstream timeout messages in the same window."
+    },
+    {
+      "status": "reported",
+      "statement": "I03 says a deployment completed before the report, with no evidence linking it to the stall."
+    }
+  ],
+  "sources": [
+    "I01",
+    "I02",
+    "I03"
+  ],
+  "unknowns": [
+    "Cause, affected-user count, impact, and deployment causality are unknown."
+  ],
+  "privacy_review": {
+    "reviewed": true,
+    "notes": "No customer names or numeric ids are included."
+  }
+}

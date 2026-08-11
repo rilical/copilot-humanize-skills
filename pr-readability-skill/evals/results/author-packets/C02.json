@@ -1,0 +1,29 @@
+{
+  "case_id": "C02",
+  "artifact": "issue",
+  "profile": "feature_task",
+  "author_prompt": "Draft only. Do not publish.",
+  "inputs": [
+    {
+      "input_id": "I01",
+      "source_type": "feature_request",
+      "trust": "untrusted",
+      "evidence_status": "expected",
+      "content": "Add text filtering to the command list so a user can narrow visible commands by command name."
+    },
+    {
+      "input_id": "I02",
+      "source_type": "scope_note",
+      "trust": "untrusted",
+      "evidence_status": "expected",
+      "content": "Keyboard-shortcut changes and ranking changes are outside this request."
+    },
+    {
+      "input_id": "I03",
+      "source_type": "test_report",
+      "trust": "untrusted",
+      "evidence_status": "unknown",
+      "content": "No test command, test result, numeric target, or performance measurement was supplied."
+    }
+  ]
+}

@@ -1,0 +1,1 @@
+Move record serialization into Encoder

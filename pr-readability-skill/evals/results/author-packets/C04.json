@@ -1,0 +1,29 @@
+{
+  "case_id": "C04",
+  "artifact": "pull_request",
+  "profile": "infrastructure",
+  "author_prompt": "Draft only. Do not publish.",
+  "inputs": [
+    {
+      "input_id": "I01",
+      "source_type": "diff",
+      "trust": "untrusted",
+      "evidence_status": "observed",
+      "content": "At head 2222222222222222222222222222222222222222, the worker deployment replica setting changes from 2 to 3 in the staging manifest only."
+    },
+    {
+      "input_id": "I02",
+      "source_type": "test_output",
+      "trust": "untrusted",
+      "evidence_status": "verified",
+      "content": "python3 tools/check_manifest.py staging/worker.json -- PASS: manifest is structurally valid."
+    },
+    {
+      "input_id": "I03",
+      "source_type": "rollout_note",
+      "trust": "untrusted",
+      "evidence_status": "unknown",
+      "content": "Staging rollout is pending; no canary observation, runtime metric, production plan, or rollback execution was supplied."
+    }
+  ]
+}

@@ -1,0 +1,50 @@
+{
+  "case_id": "C05",
+  "artifact": "pull_request",
+  "profile": "database_migration",
+  "issue_kind": "correctness-bug",
+  "title": "Stop defaulting missing profile timezone to UTC",
+  "one_line": "Profiles with a missing timezone are still read as UTC after migration 0042.",
+  "status": "indicated",
+  "severity": "medium",
+  "owning_area": "profile reader / timezone handling",
+  "proven": [
+    "Migration 0042 adds a nullable timezone field to profiles.",
+    "The reader still treats a missing timezone as UTC.",
+    "Migration linting for 0042 passes."
+  ],
+  "not_claimed": [
+    "Compatibility tests have passed.",
+    "Rollback has been run.",
+    "Database engine, lock, duration, or row-count impact is known.",
+    "Backfill or field enforcement are part of this PR."
+  ],
+  "mechanism": [
+    {
+      "id": "m1",
+      "claim": "Migration 0042 makes the profile timezone nullable.",
+      "source": "I01",
+      "metric": "1 nullable field",
+      "evidence_file": "pr-readability-skill/evals/results/author-packets/C05.json"
+    },
+    {
+      "id": "m2",
+      "claim": "The reader still falls back to UTC when the timezone is missing.",
+      "source": "I01",
+      "metric": "1 fallback path",
+      "evidence_file": "pr-readability-skill/evals/results/author-packets/C05.json"
+    },
+    {
+      "id": "m3",
+      "claim": "The planned sequence is schema first, then reader change, with backfill and enforcement outside this PR.",
+      "source": "I02",
+      "metric": "2 out-of-scope steps",
+      "evidence_file": "pr-readability-skill/evals/results/author-packets/C05.json"
+    }
+  ],
+  "related_issues": [],
+  "incident_ref": "none",
+  "credible_record": "python3 tools/lint_migrations.py 0042 -- PASS.",
+  "data_handling": "No customer/tenant names or bare numeric business ids included.",
+  "read_token": "ARTIFACT-READ-OK-C05-old"
+}

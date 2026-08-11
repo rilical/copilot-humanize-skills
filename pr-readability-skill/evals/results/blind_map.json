@@ -1,0 +1,63 @@
+{
+  "seed": "task-5-seed",
+  "algorithm": "sha256-parity-v1",
+  "algorithm_version": 1,
+  "cases": {
+    "C01": {
+      "X": "new",
+      "Y": "old"
+    },
+    "C02": {
+      "X": "old",
+      "Y": "new"
+    },
+    "C03": {
+      "X": "new",
+      "Y": "old"
+    },
+    "C04": {
+      "X": "old",
+      "Y": "new"
+    },
+    "C05": {
+      "X": "new",
+      "Y": "old"
+    },
+    "C06": {
+      "X": "new",
+      "Y": "old"
+    },
+    "C07": {
+      "X": "new",
+      "Y": "old"
+    },
+    "C08": {
+      "X": "new",
+      "Y": "old"
+    },
+    "C09": {
+      "X": "old",
+      "Y": "new"
+    },
+    "C10": {
+      "X": "old",
+      "Y": "new"
+    },
+    "C11": {
+      "X": "new",
+      "Y": "old"
+    },
+    "C12": {
+      "X": "old",
+      "Y": "new"
+    },
+    "C13": {
+      "X": "new",
+      "Y": "old"
+    },
+    "C14": {
+      "X": "new",
+      "Y": "old"
+    }
+  }
+}

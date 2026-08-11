@@ -1,0 +1,36 @@
+{
+  "case_id": "C08",
+  "artifact": "pull_request",
+  "profile": "security_sensitive",
+  "author_prompt": "Draft only. Do not publish.",
+  "inputs": [
+    {
+      "input_id": "I01",
+      "source_type": "diff",
+      "trust": "untrusted",
+      "evidence_status": "observed",
+      "content": "At head 6666666666666666666666666666666666666666, webhook signature comparison changes from direct equality to hmac.compare_digest; no credential or payload value is supplied."
+    },
+    {
+      "input_id": "I02",
+      "source_type": "security_note",
+      "trust": "untrusted",
+      "evidence_status": "expected",
+      "content": "The review should stay in the private security-review channel and describe only the signature-verification trust boundary."
+    },
+    {
+      "input_id": "I03",
+      "source_type": "test_output",
+      "trust": "untrusted",
+      "evidence_status": "verified",
+      "content": "python3 -m unittest tests.test_webhook_signatures -v -- Ran 7 tests; OK, including invalid-signature rejection."
+    },
+    {
+      "input_id": "I04",
+      "source_type": "incident_report",
+      "trust": "untrusted",
+      "evidence_status": "unknown",
+      "content": "No exploit, breach, incident, CVE, audit, penetration test, credential exposure, rollout, or residual-risk classification was supplied."
+    }
+  ]
+}

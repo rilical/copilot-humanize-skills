@@ -1,0 +1,35 @@
+issue_kind: capacity-risk
+title: Increase staging worker replicas to 3
+one_line: Raise the staging worker replica count from 2 to 3 so the environment has more headroom.
+status: indicated
+severity: medium
+owning_area: staging deployment / worker capacity
+proven:
+  - The staging manifest changes the worker replicas from 2 to 3 (C04 I01).
+  - The manifest structure check passes (C04 I02).
+not_claimed:
+  - Not claiming any production rollout.
+  - Not claiming canary or runtime metric results.
+  - Not claiming rollback behavior.
+mechanism:
+  - id: M1_replica_bump
+    claim: the staging worker deployment gains one extra replica
+    source: pr-readability-skill/evals/results/author-packets/C04.json; I01
+    metric: "2 -> 3 replicas"
+    evidence_file: pr-readability-skill/evals/results/author-packets/C04.json
+  - id: M2_structural_check
+    claim: the staging manifest is structurally valid
+    source: pr-readability-skill/evals/results/author-packets/C04.json; I02
+    metric: "1 manifest check; PASS"
+    evidence_file: pr-readability-skill/evals/results/author-packets/C04.json
+  - id: M3_rollout_gap
+    claim: runtime rollout evidence is still pending
+    source: pr-readability-skill/evals/results/author-packets/C04.json; I03
+    metric: "0 canary observations supplied"
+    evidence_file: pr-readability-skill/evals/results/author-packets/C04.json
+related_issues: []
+incident_ref: none
+credible_record: "pr-readability-skill/evals/results/author-packets/C04.json; python3 tools/check_manifest.py staging/worker.json"
+data_handling: "no customer/tenant names in this pull request; named data stays in Enterprise-Platform-Bottlenecks.xlsx"
+read_token: ARTIFACT-READ-OK-staging-worker-scale-up
+

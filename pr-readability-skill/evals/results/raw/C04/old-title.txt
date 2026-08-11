@@ -1,0 +1,1 @@
+Increase staging worker replicas to 3

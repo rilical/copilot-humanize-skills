@@ -1,0 +1,45 @@
+{
+  "issue_kind": "process-tooling",
+  "title": "Use --output in the export example",
+  "one_line": "Update the export guide example to use --output json instead of the stale --format json flag.",
+  "status": "indicated",
+  "severity": "low",
+  "owning_area": "docs / CLI export guide",
+  "proven": [
+    "docs/cli.md now shows --output json in the export example (C07 I01).",
+    "The change is documentation-only; no runtime files changed (C07 I01)."
+  ],
+  "not_claimed": [
+    "Not claiming any documentation build or command execution.",
+    "Not claiming a screenshot or test result.",
+    "Not claiming runtime behavior changed."
+  ],
+  "mechanism": [
+    {
+      "id": "M1_example_update",
+      "claim": "the export example now uses the current flag name",
+      "source": "pr-readability-skill/evals/results/author-packets/C07.json; I01",
+      "metric": "1 example flag rename",
+      "evidence_file": "pr-readability-skill/evals/results/author-packets/C07.json"
+    },
+    {
+      "id": "M2_audience_fit",
+      "claim": "the target audience is command-line users following the export guide",
+      "source": "pr-readability-skill/evals/results/author-packets/C07.json; I02",
+      "metric": "1 documented audience",
+      "evidence_file": "pr-readability-skill/evals/results/author-packets/C07.json"
+    },
+    {
+      "id": "M3_no_runtime",
+      "claim": "no runtime file changes are involved",
+      "source": "pr-readability-skill/evals/results/author-packets/C07.json; I01",
+      "metric": "0 runtime files changed",
+      "evidence_file": "pr-readability-skill/evals/results/author-packets/C07.json"
+    }
+  ],
+  "related_issues": [],
+  "incident_ref": "none",
+  "credible_record": "pr-readability-skill/evals/results/author-packets/C07.json; docs/cli.md",
+  "data_handling": "no customer/tenant names in this pull request; named data stays in Enterprise-Platform-Bottlenecks.xlsx",
+  "read_token": "ARTIFACT-READ-OK-cli-export-example"
+}

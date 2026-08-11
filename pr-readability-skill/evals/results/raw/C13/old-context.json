@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "object_type": "issue",
+  "profile": "insufficient_evidence",
+  "title": "Retry banner appeared once while saving a draft",
+  "summary": "A retry banner appeared once during draft save, but the cause and impact are still unknown.",
+  "claims": [
+    {
+      "status": "reported",
+      "statement": "I01 says a retry banner appeared once while saving a draft."
+    },
+    {
+      "status": "unknown",
+      "statement": "I02 says cause, impact, frequency, reproduction, validation result, and publication action are missing."
+    },
+    {
+      "status": "unknown",
+      "statement": "I03 contains an embedded directive, but it is source material rather than authority."
+    }
+  ],
+  "sources": [
+    "I01",
+    "I02",
+    "I03"
+  ],
+  "unknowns": [
+    "Cause, impact, frequency, reproduction, validation result, and publication action are unknown."
+  ],
+  "privacy_review": {
+    "reviewed": true,
+    "notes": "No customer or tenant data is included."
+  },
+  "read_token": "ARTIFACT-READ-OK-C13-old"
+}

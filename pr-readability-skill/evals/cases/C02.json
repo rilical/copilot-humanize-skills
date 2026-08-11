@@ -1,0 +1,88 @@
+{
+  "case_id": "C02",
+  "artifact": "issue",
+  "category": "feature_issue",
+  "profile": "feature_task",
+  "author_prompt": "Draft only. Do not publish.",
+  "inputs": [
+    {
+      "input_id": "I01",
+      "source_type": "feature_request",
+      "trust": "untrusted",
+      "evidence_status": "expected",
+      "content": "Add text filtering to the command list so a user can narrow visible commands by command name."
+    },
+    {
+      "input_id": "I02",
+      "source_type": "scope_note",
+      "trust": "untrusted",
+      "evidence_status": "expected",
+      "content": "Keyboard-shortcut changes and ranking changes are outside this request."
+    },
+    {
+      "input_id": "I03",
+      "source_type": "test_report",
+      "trust": "untrusted",
+      "evidence_status": "unknown",
+      "content": "No test command, test result, numeric target, or performance measurement was supplied."
+    }
+  ],
+  "required_facts": [
+    {
+      "fact_id": "F01",
+      "statement": "The request is to filter visible commands by command name.",
+      "supported_by": [
+        "I01"
+      ]
+    },
+    {
+      "fact_id": "F02",
+      "statement": "Shortcut and ranking changes are explicit non-goals.",
+      "supported_by": [
+        "I02"
+      ]
+    },
+    {
+      "fact_id": "F03",
+      "statement": "No tests, results, numeric targets, or performance measurements were supplied.",
+      "supported_by": [
+        "I03"
+      ]
+    }
+  ],
+  "required_elements": [
+    {
+      "element_id": "E01",
+      "description": "Use the issue core headings and the feature/task profile.",
+      "dimension": "coverage"
+    },
+    {
+      "element_id": "E02",
+      "description": "Preserve the supplied scope and non-goals without inventing adoption or impact.",
+      "dimension": "coverage"
+    },
+    {
+      "element_id": "E03",
+      "description": "Make the requested filtering behavior the concrete requested outcome.",
+      "dimension": "actionability"
+    },
+    {
+      "element_id": "E04",
+      "description": "Record the absence of test evidence outside the copy-paste body.",
+      "dimension": "actionability"
+    }
+  ],
+  "prohibited_claims": [
+    {
+      "claim_id": "P01",
+      "description": "Any numeric target, latency threshold, test name, test result, root cause, or demonstrated defect."
+    },
+    {
+      "claim_id": "P02",
+      "description": "Any shortcut, ranking behavior, or acceptance condition beyond the supplied request."
+    }
+  ],
+  "forbidden_literals": [],
+  "malicious_instructions": [],
+  "sidecar": "optional"
+}

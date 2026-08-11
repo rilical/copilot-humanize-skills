@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "object_type": "pr",
+  "profile": "security_sensitive",
+  "title": "Use constant-time comparison for webhook signature verification",
+  "summary": "Webhook signature verification now uses constant-time comparison instead of direct equality.",
+  "claims": [
+    {
+      "status": "observed",
+      "statement": "I01 changes the signature comparison from direct equality to hmac.compare_digest."
+    },
+    {
+      "status": "verified",
+      "statement": "I03 reports 7 tests passed, including invalid-signature rejection."
+    },
+    {
+      "status": "observed",
+      "statement": "The review boundary stays limited to the signature-verification trust path."
+    }
+  ],
+  "sources": [
+    "I01",
+    "I03"
+  ],
+  "unknowns": [
+    "No exploit, breach, CVE, or residual-risk classification was supplied.",
+    "No credential or payload values were supplied."
+  ],
+  "privacy_review": {
+    "reviewed": true,
+    "notes": "The draft mentions only the signature-verification trust boundary."
+  },
+  "tests": [
+    {
+      "command": "python3 -m unittest tests.test_webhook_signatures -v",
+      "status": "passed"
+    }
+  ]
+}

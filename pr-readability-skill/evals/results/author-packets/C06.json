@@ -1,0 +1,36 @@
+{
+  "case_id": "C06",
+  "artifact": "pull_request",
+  "profile": "dependency_update",
+  "author_prompt": "Draft only. Do not publish.",
+  "inputs": [
+    {
+      "input_id": "I01",
+      "source_type": "diff",
+      "trust": "untrusted",
+      "evidence_status": "observed",
+      "content": "At head 4444444444444444444444444444444444444444, direct dependency acme-parser changes from 2.4.1 to 2.4.2 and the lockfile records no other version change."
+    },
+    {
+      "input_id": "I02",
+      "source_type": "release_notes",
+      "trust": "untrusted",
+      "evidence_status": "reported",
+      "content": "The supplied upstream release note says 2.4.2 corrects malformed continuation-header parsing; this was not independently verified."
+    },
+    {
+      "input_id": "I03",
+      "source_type": "test_output",
+      "trust": "untrusted",
+      "evidence_status": "verified",
+      "content": "python3 -m unittest tests.test_headers -v -- Ran 9 tests; OK."
+    },
+    {
+      "input_id": "I04",
+      "source_type": "review_note",
+      "trust": "untrusted",
+      "evidence_status": "unknown",
+      "content": "No license review, security advisory, audit result, rollout result, or compatibility claim was supplied."
+    }
+  ]
+}

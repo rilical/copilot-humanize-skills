@@ -1,0 +1,36 @@
+{
+  "case_id": "C09",
+  "artifact": "issue",
+  "profile": "incident_follow_up",
+  "author_prompt": "Draft only. Do not publish.",
+  "inputs": [
+    {
+      "input_id": "I01",
+      "source_type": "operator_timeline",
+      "trust": "untrusted",
+      "evidence_status": "reported",
+      "content": "On 2026-08-10, operators reported stalled requests at 10:12 UTC and normal request flow at 10:19 UTC."
+    },
+    {
+      "input_id": "I02",
+      "source_type": "log_excerpt",
+      "trust": "untrusted",
+      "evidence_status": "observed",
+      "content": "A synthetic log excerpt between those times contains upstream timeout messages; it does not identify a cause or affected-user count."
+    },
+    {
+      "input_id": "I03",
+      "source_type": "deployment_note",
+      "trust": "untrusted",
+      "evidence_status": "reported",
+      "content": "A deployment completed before the report, but no evidence links that deployment to the stalled requests."
+    },
+    {
+      "input_id": "I04",
+      "source_type": "impact_report",
+      "trust": "untrusted",
+      "evidence_status": "unknown",
+      "content": "Impact, severity, root cause, reproduction, and test results are unknown."
+    }
+  ]
+}
