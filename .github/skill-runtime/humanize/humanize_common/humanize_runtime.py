@@ -75,6 +75,12 @@ LIMITATION_CODES = frozenset(
         "command_timed_out",
         "github_schema_unexpected",
         "nwo_unavailable",
+        # Distinct from `command_timed_out`: no single subprocess call timed out here.
+        # `collect_git` proactively declined to issue further commands because the
+        # aggregate `MAX_TOTAL_ACQUISITION_SECONDS` wall-clock budget for the whole
+        # collection was already spent. Conflating the two would be exactly the
+        # "confidently wrong" failure this vocabulary exists to prevent.
+        "acquisition_deadline_exceeded",
     }
 )
 

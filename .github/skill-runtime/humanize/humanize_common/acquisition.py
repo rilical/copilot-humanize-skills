@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import time
 
 from humanize_common.humanize_runtime import (
     MAX_CHANGED_PATHS,
     MAX_COMMITS,
     MAX_DIFF_BYTES,
+    MAX_TOTAL_ACQUISITION_SECONDS,
     Capabilities,
     SourceIds,
     make_source,
     run_command,
+    scan_and_redact,
 )
 
 GIT_PREFIX = ("git", "--no-pager", "-c", "color.ui=false")
@@ -72,7 +75,9 @@ def parse_name_status_z(text: str) -> tuple:
     return tuple(records)
 
 
-def _transient_deletions(cwd: str, commits: tuple, known_paths: set) -> tuple:
+def _transient_deletions(
+    cwd: str, commits: tuple, known_paths: set, start: float, budget: float
+) -> tuple:
     """Find paths deleted somewhere inside the commit range but absent from `known_paths`.
 
     A direct two-point diff nets a path that was added and later removed within the
@@ -83,13 +88,39 @@ def _transient_deletions(cwd: str, commits: tuple, known_paths: set) -> tuple:
     This walks each commit in the range oldest-first and keeps the last status seen per
     path, so a path whose last event was a delete is reported even when the net diff is
     silent about it.
+
+    An add-then-rename-then-delete chain (add A, rename A -> B, delete B) is the same
+    problem one hop removed: neither A nor B exists at either endpoint, so a naive walk
+    that only tracks the *current* status per path reports bare "B deleted" with no
+    trace that B was ever A. `last_status` therefore keeps a small record per path
+    (`status`, `old_path`) instead of a bare status string: a rename transfers the
+    *origin* path forward — the first name ever seen in the chain, not just the
+    immediate predecessor — so a multi-hop rename still resolves back to where the
+    file entered the range, and a delete that follows a rename keeps that origin
+    rather than reporting a bare "D" with no lineage.
+
+    This loop can issue up to `MAX_COMMITS` extra `git diff --name-status` calls, one
+    per commit in range, and none of them individually is expensive — but with no
+    aggregate cap of its own, a long-lived branch with many commits could still blow
+    through the acquisition's overall time budget. `start`/`budget` are the same
+    monotonic reference and `MAX_TOTAL_ACQUISITION_SECONDS` window `collect_git` uses
+    for its own checks, so this loop shares one deadline with the rest of collection
+    instead of enforcing its own separate, uncoordinated limit. Returns
+    `(records, exceeded)`: `exceeded` is True exactly when the deadline cut the walk
+    short, so the caller can attach one `acquisition_deadline_exceeded` limitation to
+    the overall result instead of silently returning an incomplete list that looks
+    complete.
     """
     if not commits:
-        return ()
+        return (), False
     last_status = {}
+    exceeded = False
     # `commits` is newest-first (matching `git log`'s default order); walk it in
     # chronological order so "last event" means the most recent commit, not the first.
     for commit in reversed(commits):
+        if time.monotonic() - start >= budget:
+            exceeded = True
+            break
         sha = commit["sha"]
         per_commit = run_command(
             git_argv("diff", "--name-status", "-z", "-M", "{0}^".format(sha), sha), cwd=cwd
@@ -98,16 +129,35 @@ def _transient_deletions(cwd: str, commits: tuple, known_paths: set) -> tuple:
             continue
         for record in parse_name_status_z(per_commit.stdout):
             status = record["status"]
+            path = record["path"]
             if status[:1] in ("R", "C") and record["old_path"]:
-                last_status.pop(record["old_path"], None)
-            last_status[record["path"]] = status
+                old_path = record["old_path"]
+                # Carry the chain's original origin forward: if `old_path` was itself
+                # already a rename target earlier in the walk, reuse the origin it
+                # already carried instead of resetting it to this immediate hop.
+                previous = last_status.pop(old_path, None)
+                origin = previous["old_path"] if previous and previous["old_path"] else old_path
+                last_status[path] = {"status": status, "old_path": origin}
+            else:
+                # A plain add/modify/delete: if `path` already carries lineage from
+                # being a rename target earlier in the walk (for example it is now
+                # being deleted), preserve that lineage instead of discarding it.
+                origin = last_status.get(path, {}).get("old_path")
+                last_status[path] = {"status": status, "old_path": origin}
     transient = []
-    for path, status in last_status.items():
-        if path not in known_paths and status[:1] == "D":
-            transient.append(
-                {"path": path, "status": status, "additions": 0, "deletions": 0, "binary": False}
-            )
-    return tuple(transient)
+    for path, info in last_status.items():
+        if path not in known_paths and info["status"][:1] == "D":
+            record = {
+                "path": path,
+                "status": info["status"],
+                "additions": 0,
+                "deletions": 0,
+                "binary": False,
+            }
+            if info["old_path"]:
+                record["old_path"] = info["old_path"]
+            transient.append(record)
+    return tuple(transient), exceeded
 
 
 @dataclass(frozen=True)
@@ -133,12 +183,30 @@ def collect_git(
     ids: SourceIds,
     max_diff_bytes: int = MAX_DIFF_BYTES,
 ) -> GitEvidence:
-    """Collect literal local Git facts. No claim, cause or risk is produced."""
+    """Collect literal local Git facts. No claim, cause or risk is produced.
+
+    `collect_git` can issue several git subprocesses — a commit log, a numstat diff,
+    a name-status diff, up to `MAX_COMMITS` extra lineage diffs inside
+    `_transient_deletions`, a unified diff and a status check — and each has its own
+    per-call timeout, but nothing previously capped their *sum*. A long-lived branch
+    with many commits could keep this function running well past what a caller
+    waiting on it would consider reasonable. `start`/`budget` below are a single
+    monotonic deadline shared by every checkpoint in this function, including the
+    lineage loop: once the budget is spent, no further command is issued, and the
+    result is returned with whatever was already collected plus a typed
+    `acquisition_deadline_exceeded` limitation — a typed partial result, never a hang.
+    """
     limitations = list(capabilities.notes)
     if not capabilities.in_git_repo:
         return GitEvidence(
             None, None, None, None, None, (), (), "", False, False, tuple(limitations), ()
         )
+
+    start = time.monotonic()
+    budget = MAX_TOTAL_ACQUISITION_SECONDS
+
+    def time_remains() -> bool:
+        return time.monotonic() - start < budget
 
     head = capabilities.head_sha
     sources = []
@@ -146,39 +214,65 @@ def collect_git(
     files = ()
     diff_text = ""
     diff_truncated = False
+    deadline_exceeded = False
 
     if capabilities.merge_base:
         span = "{0}..HEAD".format(capabilities.merge_base)
-        log = run_command(
-            git_argv("log", "--format=%H%x1f%s", "--max-count={0}".format(MAX_COMMITS), span),
-            cwd=cwd,
-        )
-        if log.exit_code == 0:
-            parsed = []
-            for line in log.stdout.splitlines():
-                if "\x1f" in line:
-                    sha, subject = line.split("\x1f", 1)
-                    parsed.append({"sha": sha, "subject": subject})
-            commits = tuple(parsed)
-            sources.append(
-                make_source(
-                    ids,
-                    source_type="commit",
-                    locator="git log {0}".format(span),
-                    content=log.stdout,
-                    observed_sha=head,
-                )
-            )
 
-        numstat = run_command(
-            git_argv("diff", "--numstat", "-z", "-M", capabilities.merge_base, "HEAD"), cwd=cwd
-        )
-        name_status = run_command(
-            git_argv("diff", "--name-status", "-z", "-M", capabilities.merge_base, "HEAD"),
-            cwd=cwd,
-        )
-        counts = parse_numstat_z(numstat.stdout) if numstat.exit_code == 0 else ()
-        statuses = parse_name_status_z(name_status.stdout) if name_status.exit_code == 0 else ()
+        if time_remains():
+            log = run_command(
+                git_argv("log", "--format=%H%x1f%s", "--max-count={0}".format(MAX_COMMITS), span),
+                cwd=cwd,
+            )
+            if log.exit_code == 0:
+                parsed = []
+                # A commit subject is free text an author wrote, so it gets the same
+                # scan-before-storage guarantee as diff text: without this, a
+                # credential or a prompt-injection line committed to history would
+                # survive into the returned `commits` tuple even though the separate
+                # `Source` built below from the same raw `log.stdout` is already
+                # scanned clean.
+                for line in log.stdout.splitlines():
+                    if "\x1f" in line:
+                        sha, subject = line.split("\x1f", 1)
+                        subject, subject_codes = scan_and_redact(subject)
+                        for code in subject_codes:
+                            if code not in limitations:
+                                limitations.append(code)
+                        parsed.append({"sha": sha, "subject": subject})
+                commits = tuple(parsed)
+                sources.append(
+                    make_source(
+                        ids,
+                        source_type="commit",
+                        locator="git log {0}".format(span),
+                        content=log.stdout,
+                        observed_sha=head,
+                    )
+                )
+        else:
+            deadline_exceeded = True
+
+        counts = ()
+        if time_remains():
+            numstat = run_command(
+                git_argv("diff", "--numstat", "-z", "-M", capabilities.merge_base, "HEAD"), cwd=cwd
+            )
+            counts = parse_numstat_z(numstat.stdout) if numstat.exit_code == 0 else ()
+        else:
+            deadline_exceeded = True
+
+        statuses = ()
+        if time_remains():
+            name_status = run_command(
+                git_argv("diff", "--name-status", "-z", "-M", capabilities.merge_base, "HEAD"),
+                cwd=cwd,
+            )
+            if name_status.exit_code == 0:
+                statuses = parse_name_status_z(name_status.stdout)
+        else:
+            deadline_exceeded = True
+
         status_by_path = {item["path"]: item["status"] for item in statuses}
         merged = []
         for item in counts[:MAX_CHANGED_PATHS]:
@@ -195,39 +289,54 @@ def collect_git(
             limitations.append("diff_truncated")
         remaining_capacity = MAX_CHANGED_PATHS - len(merged)
         if remaining_capacity > 0:
-            known_paths = {item["path"] for item in merged}
-            transient = _transient_deletions(cwd, commits, known_paths)
-            merged.extend(transient[:remaining_capacity])
+            if time_remains():
+                known_paths = {item["path"] for item in merged}
+                transient, transient_exceeded = _transient_deletions(
+                    cwd, commits, known_paths, start, budget
+                )
+                merged.extend(transient[:remaining_capacity])
+                if transient_exceeded:
+                    deadline_exceeded = True
+            else:
+                deadline_exceeded = True
         files = tuple(merged)
         if files and all(item["binary"] for item in files):
             limitations.append("binary_only_diff")
 
-        diff = run_command(
-            git_argv("diff", "--unified=3", "-M", capabilities.merge_base, "HEAD"),
-            cwd=cwd,
-            max_bytes=max_diff_bytes,
-        )
-        if diff.exit_code == 0:
-            diff_source = make_source(
-                ids,
-                source_type="diff",
-                locator="git diff {0}".format(span),
-                content=diff.stdout,
-                observed_sha=head,
+        if time_remains():
+            diff = run_command(
+                git_argv("diff", "--unified=3", "-M", capabilities.merge_base, "HEAD"),
+                cwd=cwd,
                 max_bytes=max_diff_bytes,
-                status="truncated" if diff.truncated else "available",
             )
-            # `diff_source.content` is the scanned-and-truncated text; using anything
-            # else here would let a redacted secret survive in `evidence.diff_text`
-            # even though it was removed from the stored `Source`.
-            diff_text = diff_source.content
-            diff_truncated = diff.truncated or diff_source.status == "truncated"
-            if diff_truncated and "diff_truncated" not in limitations:
-                limitations.append("diff_truncated")
-            sources.append(diff_source)
+            if diff.exit_code == 0:
+                diff_source = make_source(
+                    ids,
+                    source_type="diff",
+                    locator="git diff {0}".format(span),
+                    content=diff.stdout,
+                    observed_sha=head,
+                    max_bytes=max_diff_bytes,
+                    status="truncated" if diff.truncated else "available",
+                )
+                # `diff_source.content` is the scanned-and-truncated text; using
+                # anything else here would let a redacted secret survive in
+                # `evidence.diff_text` even though it was removed from the stored
+                # `Source`.
+                diff_text = diff_source.content
+                diff_truncated = diff.truncated or diff_source.status == "truncated"
+                if diff_truncated and "diff_truncated" not in limitations:
+                    limitations.append("diff_truncated")
+                sources.append(diff_source)
+        else:
+            deadline_exceeded = True
 
-    status = run_command(git_argv("status", "--porcelain=v1", "-z"), cwd=cwd)
-    worktree_dirty = status.exit_code == 0 and status.stdout.strip("\x00").strip() != ""
+    worktree_dirty = False
+    if time_remains():
+        status = run_command(git_argv("status", "--porcelain=v1", "-z"), cwd=cwd)
+        worktree_dirty = status.exit_code == 0 and status.stdout.strip("\x00").strip() != ""
+    else:
+        deadline_exceeded = True
 
     # Pre-storage scanning happens inside make_source. Its verdicts are facts about
     # this acquisition, so they are merged into the evidence limitations rather than
@@ -236,6 +345,9 @@ def collect_git(
         for code in source.limitations:
             if code not in limitations:
                 limitations.append(code)
+
+    if deadline_exceeded and "acquisition_deadline_exceeded" not in limitations:
+        limitations.append("acquisition_deadline_exceeded")
 
     return GitEvidence(
         capabilities.repo_root,
