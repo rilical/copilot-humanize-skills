@@ -12,6 +12,7 @@ add_runtime_to_syspath()
 
 from humanize_common import humanize_runtime  # noqa: E402
 from tests.fixtures import repo as repo_fixture  # noqa: E402
+from humanize_common import acquisition  # noqa: E402
 
 
 class RunCommandTests(unittest.TestCase):
@@ -518,3 +519,185 @@ class RoutingTests(unittest.TestCase):
                 self.assertEqual(
                     humanize_runtime.escalate_mode(decision, signals(has_migration=True)).mode, mode
                 )
+
+
+class GitCollectorTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+
+    def collect(self, repo, base_ref="main"):
+        capabilities = humanize_runtime.preflight(cwd=str(repo), base_ref=base_ref)
+        return acquisition.collect_git(capabilities, cwd=str(repo), ids=humanize_runtime.SourceIds())
+
+    def test_git_argv_disables_pager_and_color_and_never_interpolates(self):
+        self.assertEqual(
+            acquisition.git_argv("diff", "--numstat"),
+            ("git", "--no-pager", "-c", "color.ui=false", "diff", "--numstat"),
+        )
+
+    def test_normal_branch_collects_sha_commit_path_and_counts(self):
+        repo = repo_fixture.build_repo(self.root)
+        evidence = self.collect(repo)
+        self.assertEqual(len(evidence.head_sha), 40)
+        self.assertEqual(len(evidence.commits), 1)
+        self.assertEqual(evidence.commits[0]["subject"], "Return 2 from service handler")
+        self.assertEqual([item["path"] for item in evidence.files], ["app/service.py"])
+        self.assertEqual(evidence.files[0]["status"], "M")
+        self.assertEqual(evidence.files[0]["additions"], 1)
+        self.assertEqual(evidence.files[0]["deletions"], 1)
+        self.assertFalse(evidence.files[0]["binary"])
+        self.assertIn("return 2", evidence.diff_text)
+
+    def test_every_source_is_untrusted_hashed_and_bound_to_head_sha(self):
+        repo = repo_fixture.build_repo(self.root)
+        evidence = self.collect(repo)
+        self.assertTrue(evidence.sources)
+        identifiers = [source.source_id for source in evidence.sources]
+        self.assertEqual(identifiers, sorted(identifiers))
+        for source in evidence.sources:
+            self.assertEqual(source.trust, "untrusted")
+            self.assertEqual(len(source.content_sha256), 64)
+            self.assertEqual(source.observed_sha, evidence.head_sha)
+
+    def test_rename_is_recorded_with_its_status_letter(self):
+        repo = repo_fixture.build_repo(self.root)
+        repo_fixture.rename_file(repo, "app/service.py", "app/renamed.py")
+        evidence = self.collect(repo)
+        statuses = {item["path"]: item["status"] for item in evidence.files}
+        self.assertIn("app/renamed.py", statuses)
+        self.assertTrue(statuses["app/renamed.py"].startswith("R"))
+
+    def test_deletion_is_recorded_with_status_d(self):
+        repo = repo_fixture.build_repo(self.root)
+        repo_fixture.write(repo, "app/extra.py", "x = 1\n")
+        repo_fixture.git(repo, "add", "-A")
+        repo_fixture.git(repo, "commit", "--quiet", "-m", "Add extra module")
+        repo_fixture.delete_file(repo, "app/extra.py")
+        evidence = self.collect(repo)
+        statuses = {item["path"]: item["status"] for item in evidence.files}
+        self.assertIn("app/extra.py", statuses)
+        self.assertEqual(statuses["app/extra.py"], "D")
+
+    def test_delete_only_branch_lists_every_deleted_path(self):
+        """A delete-only PR must not report zero files.
+
+        `git diff --numstat` emits a record for every deleted path, so a collector that
+        drops deletions tells the reviewer nothing changed. Release gate 5 depends on
+        this assertion being the right way round.
+        """
+        repo = repo_fixture.build_repo(self.root / "delete-only")
+        repo_fixture.write(repo, "app/one.py", "one = 1\n")
+        repo_fixture.write(repo, "app/two.py", "two = 2\n")
+        repo_fixture.git(repo, "add", "-A")
+        repo_fixture.git(repo, "commit", "--quiet", "-m", "Add two modules")
+        repo_fixture.git(repo, "checkout", "--quiet", "-b", "delete-branch")
+        repo_fixture.delete_file(repo, "app/one.py")
+        repo_fixture.delete_file(repo, "app/two.py")
+        capabilities = humanize_runtime.preflight(cwd=str(repo), base_ref="feature")
+        evidence = acquisition.collect_git(
+            capabilities, cwd=str(repo), ids=humanize_runtime.SourceIds()
+        )
+        deleted = {item["path"] for item in evidence.files if item["status"] == "D"}
+        self.assertEqual(deleted, {"app/one.py", "app/two.py"})
+
+    def test_secret_in_diff_is_excluded_before_storage(self):
+        """The bundle is written to disk; the body detectors run three phases later.
+
+        Scanning has to happen where the `Source` is built, or a credential committed
+        on a branch lands in `bundle.json` in clear text.
+        """
+        repo = repo_fixture.build_repo(self.root / "leaky")
+        repo_fixture.write(
+            repo,
+            "config/settings.py",
+            'GITHUB_TOKEN = "******"\n',
+        )
+        repo_fixture.git(repo, "add", "-A")
+        repo_fixture.git(repo, "commit", "--quiet", "-m", "Add settings")
+        evidence = self.collect(repo)
+        self.assertNotIn("******", evidence.diff_text)
+        for source in evidence.sources:
+            with self.subTest(source=source.source_id):
+                self.assertNotIn(
+                    "******", str(source.content)
+                )
+        self.assertIn("protected_value_excluded", evidence.limitations)
+
+    def test_binary_file_is_flagged_with_zero_line_counts(self):
+        repo = repo_fixture.build_repo(self.root)
+        repo_fixture.add_binary_file(repo)
+        evidence = self.collect(repo)
+        binary = [item for item in evidence.files if item["binary"]]
+        self.assertEqual(len(binary), 1)
+        self.assertEqual(binary[0]["additions"], 0)
+        self.assertEqual(binary[0]["deletions"], 0)
+
+    def test_large_diff_is_truncated_with_a_typed_limitation(self):
+        repo = repo_fixture.build_repo(self.root)
+        repo_fixture.add_text_files(repo, 25, 60)
+        capabilities = humanize_runtime.preflight(cwd=str(repo), base_ref="main")
+        evidence = acquisition.collect_git(
+            capabilities, cwd=str(repo), ids=humanize_runtime.SourceIds(), max_diff_bytes=2048
+        )
+        self.assertTrue(evidence.diff_truncated)
+        self.assertLessEqual(len(evidence.diff_text.encode("utf-8")), 2048)
+        self.assertIn("diff_truncated", evidence.limitations)
+        self.assertEqual(len(evidence.files), 26)
+
+    def test_detached_head_omits_branch_but_keeps_sha(self):
+        repo = repo_fixture.build_repo(self.root)
+        head = repo_fixture.detach_head(repo)
+        evidence = self.collect(repo)
+        self.assertIsNone(evidence.branch)
+        self.assertEqual(evidence.head_sha, head)
+        self.assertIn("detached_head", evidence.limitations)
+
+    def test_missing_merge_base_returns_unknown_scope_without_crashing(self):
+        repo = repo_fixture.build_unrelated_history_repo(self.root)
+        evidence = self.collect(repo)
+        self.assertIsNone(evidence.merge_base)
+        self.assertEqual(evidence.files, ())
+        self.assertIn("no_merge_base", evidence.limitations)
+
+    def test_dirty_worktree_is_reported(self):
+        repo = repo_fixture.build_repo(self.root)
+        repo_fixture.stage_and_leave_dirty(repo)
+        evidence = self.collect(repo)
+        self.assertTrue(evidence.worktree_dirty)
+
+    def test_non_repository_returns_supplied_evidence_mode(self):
+        plain = self.root / "plain"
+        plain.mkdir()
+        capabilities = humanize_runtime.preflight(cwd=str(plain))
+        evidence = acquisition.collect_git(
+            capabilities, cwd=str(plain), ids=humanize_runtime.SourceIds()
+        )
+        self.assertEqual(evidence.files, ())
+        self.assertEqual(evidence.sources, ())
+        self.assertIn("not_a_git_repository", evidence.limitations)
+
+
+class GitFidelityTests(unittest.TestCase):
+    def test_collected_paths_shas_and_counts_match_git_exactly(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        repo = repo_fixture.build_repo(root)
+        repo_fixture.add_text_files(repo, 5, 3)
+        capabilities = humanize_runtime.preflight(cwd=str(repo), base_ref="main")
+        evidence = acquisition.collect_git(
+            capabilities, cwd=str(repo), ids=humanize_runtime.SourceIds()
+        )
+        expected_paths = sorted(
+            line
+            for line in repo_fixture.git(repo, "diff", "--name-only", "main", "HEAD").splitlines()
+            if line
+        )
+        self.assertEqual(sorted(item["path"] for item in evidence.files), expected_paths)
+        self.assertEqual(evidence.head_sha, repo_fixture.git(repo, "rev-parse", "HEAD").strip())
+        expected_shas = [
+            line for line in repo_fixture.git(repo, "rev-list", "main..HEAD").splitlines() if line
+        ]
+        self.assertEqual([commit["sha"] for commit in evidence.commits], expected_shas)

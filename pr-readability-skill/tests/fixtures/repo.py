@@ -75,3 +75,34 @@ def build_unrelated_history_repo(root: Path) -> Path:
     git(repo, "add", "other.txt")
     git(repo, "commit", "--quiet", "-m", "Unrelated root commit")
     return repo
+
+
+def add_text_files(repo: Path, count: int, lines: int, prefix: str = "gen") -> None:
+    for index in range(count):
+        write(repo, "{0}/file_{1:03d}.txt".format(prefix, index), "line\n" * lines)
+    git(repo, "add", "-A")
+    git(repo, "commit", "--quiet", "-m", "Add {0} generated files".format(count))
+
+
+def add_binary_file(repo: Path, name: str = "assets/logo.bin") -> None:
+    path = repo / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(bytes(range(256)) * 4)
+    git(repo, "add", "-A")
+    git(repo, "commit", "--quiet", "-m", "Add binary asset")
+
+
+def rename_file(repo: Path, old: str, new: str) -> None:
+    git(repo, "mv", old, new)
+    git(repo, "commit", "--quiet", "-m", "Rename {0} to {1}".format(old, new))
+
+
+def delete_file(repo: Path, path: str) -> None:
+    git(repo, "rm", "--quiet", path)
+    git(repo, "commit", "--quiet", "-m", "Delete {0}".format(path))
+
+
+def stage_and_leave_dirty(repo: Path) -> None:
+    write(repo, "app/service.py", "def handle():\n    return 3\n")
+    git(repo, "add", "app/service.py")
+    write(repo, "app/other.py", "unstaged\n")
