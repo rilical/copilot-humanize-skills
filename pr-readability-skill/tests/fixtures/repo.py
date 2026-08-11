@@ -84,6 +84,20 @@ def add_text_files(repo: Path, count: int, lines: int, prefix: str = "gen") -> N
     git(repo, "commit", "--quiet", "-m", "Add {0} generated files".format(count))
 
 
+def add_named_file(repo: Path, name: str, text: str = "value = 1\n") -> None:
+    """Commit one file whose name is used byte for byte.
+
+    Git's `-z` output separates records with NUL and never quotes or escapes the
+    path inside a record, so a path may legitimately contain any byte except NUL
+    and `/` — a tab included. This builder exists so a collector can be tested
+    against such a path in a real repository rather than against a hand-written
+    string a parser test could quietly disagree with git about.
+    """
+    write(repo, name, text)
+    git(repo, "add", "-A")
+    git(repo, "commit", "--quiet", "-m", "Add a file with an exact name")
+
+
 def add_binary_file(repo: Path, name: str = "assets/logo.bin") -> None:
     path = repo / name
     path.parent.mkdir(parents=True, exist_ok=True)

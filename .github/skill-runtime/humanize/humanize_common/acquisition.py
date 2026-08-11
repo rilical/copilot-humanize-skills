@@ -27,12 +27,22 @@ def git_argv(*args: str) -> tuple:
 
 
 def parse_numstat_z(text: str) -> tuple:
-    """Parse `git diff --numstat -z` records, including rename pairs."""
+    """Parse `git diff --numstat -z` records, including rename pairs.
+
+    Only the first two tabs in a record are structural: `--numstat` writes
+    `additions<TAB>deletions<TAB>path`, and with `-z` the path is *not* quoted or
+    escaped, so everything after that second tab is the path verbatim — a tab
+    inside a filename included (a path may hold any byte except NUL and `/`).
+    Splitting on every tab therefore cut such a path at its first embedded tab, and
+    because the shortened name then matched nothing in the name-status stream, the
+    file was dropped from the evidence altogether rather than merely misnamed.
+    `maxsplit=2` keeps the path byte-exact.
+    """
     fields = [field for field in text.split("\x00") if field != ""]
     records = []
     index = 0
     while index < len(fields):
-        parts = fields[index].split("\t")
+        parts = fields[index].split("\t", 2)
         if len(parts) < 3:
             index += 1
             continue
@@ -202,6 +212,29 @@ def _transient_deletions(
 
 @dataclass(frozen=True)
 class GitEvidence:
+    """Literal, read-only facts about one local repository state.
+
+    Every string field here — `repo_root`, each `path`/`old_path` inside `files`,
+    `branch`, `base_ref`, `merge_base`, the commit subjects — is a *structural
+    identifier taken verbatim from the repository*, and it is deliberately not
+    redacted, normalised, escaped or shortened: fidelity is the whole point of this
+    collector, and a path a reviewer cannot copy back to git is worse than no path.
+    Byte-exactness is not trust. These values are attacker-influenceable — anyone
+    who can push a branch chooses its name, and anyone who can commit chooses a
+    filename — so they remain untrusted data for every downstream phase. (Free text
+    that carries no structural meaning, namely commit subjects and stored `Source`
+    content, is scanned and redacted before it lands here; the identifiers are not,
+    because altering them would break the thing they exist to provide.)
+
+    Downstream consumers must therefore treat all of it as inert data: never execute
+    it, never interpolate it into a shell (`git_argv` keeps every value a separate
+    argv element for the same reason), and never render it into a prompt or a
+    document in a position where it could read as an instruction. `sources` carry
+    `trust="untrusted"` to say the same thing about stored content; these fields
+    carry no such marker of their own, so this docstring is where that contract
+    lives.
+    """
+
     # Every field below that a real result can leave unset is annotated `Optional`
     # rather than `str`/`bool`: the non-repository return path supplies `None` for
     # all five string fields, a detached HEAD has no `branch`, and unrelated
@@ -251,6 +284,15 @@ def collect_git(
     lineage loop: once the budget is spent, no further command is issued, and the
     result is returned with whatever was already collected plus a typed
     `acquisition_deadline_exceeded` limitation — a typed partial result, never a hang.
+
+    The deadline is checked *before* each command is launched, never during one, so
+    it bounds when work stops being started rather than interrupting work already
+    running. The worst-case wall time is therefore the aggregate budget plus at most
+    one per-command timeout (`MAX_COMMAND_SECONDS`): a command started with a
+    sliver of budget left still gets its full per-call allowance, and after it
+    returns the next checkpoint declines to start anything more. That bound is
+    deliberate — killing a call mid-flight would buy a tighter limit in exchange for
+    output that cannot be parsed as complete.
 
     Every command is also checked for failure and for truncation, and neither is ever
     absorbed into a success-shaped default. A phase that failed contributes a typed
@@ -439,21 +481,37 @@ def collect_git(
             # entirely rather than emitting deletion records against an unknown
             # baseline. `merged` is already empty in that case; nothing is guessed.
             merged = []
-        elif remaining_capacity > 0:
-            if time_remains():
-                known_paths = {item["path"] for item in merged}
-                transient, transient_exceeded, transient_codes = _transient_deletions(
-                    cwd, commits, known_paths, start, budget
-                )
-                merged.extend(transient[:remaining_capacity])
-                if transient_exceeded:
-                    deadline_exceeded = True
-                for code in transient_codes:
-                    _note(limitations, code)
-                    if code == "diff_truncated":
-                        diff_truncated = True
-            else:
+        elif time_remains():
+            known_paths = {item["path"] for item in merged}
+            transient, transient_exceeded, transient_codes = _transient_deletions(
+                cwd, commits, known_paths, start, budget
+            )
+            # The walk runs even when `remaining_capacity` is 0. Skipping it there
+            # was cheaper, but it made "the cap left no room for the lineage top-up"
+            # indistinguishable from "there was nothing to top up": the two-point
+            # cap check above only fires when `len(counts)` *exceeds*
+            # `MAX_CHANGED_PATHS`, so a two-point list that fills the cap exactly
+            # left the evidence looking complete while a real deleted path was
+            # missing from it. The walk is bounded by the same shared deadline as
+            # every other phase, so learning the truth here cannot run unbounded.
+            accepted = transient[: max(remaining_capacity, 0)]
+            merged.extend(accepted)
+            if len(accepted) < len(transient):
+                # Dropping a transient record because the cap is full is a
+                # truncation of this evidence exactly like the two-point cap is,
+                # stated in both the field and the limitation so a consumer reading
+                # either one sees an incomplete file list rather than a complete-
+                # looking one.
+                _note(limitations, "diff_truncated")
+                diff_truncated = True
+            if transient_exceeded:
                 deadline_exceeded = True
+            for code in transient_codes:
+                _note(limitations, code)
+                if code == "diff_truncated":
+                    diff_truncated = True
+        else:
+            deadline_exceeded = True
         files = tuple(merged)
         if files and all(item["binary"] for item in files):
             _note(limitations, "binary_only_diff")
@@ -513,6 +571,16 @@ def collect_git(
             # is not mistaken for "not applicable".
             _note(limitations, failure)
         else:
+            # Truncation needs no separate handling here, unlike every other phase.
+            # `--porcelain=v1 -z` emits at least one record per dirty entry, so a
+            # clipped stream is still a nonempty stream and "nonempty means dirty"
+            # stays true wherever the byte cap fell; and `run_command` only reports
+            # `truncated=True` when the raw output was longer than the cap, so a
+            # clipped result can never arrive empty and read as clean. The answer is
+            # a single bit that clipping cannot flip, so no limitation is warranted
+            # — `test_clipped_worktree_status_still_reports_a_dirty_worktree` pins
+            # that. (A clipped stream does mean the individual entries are not all
+            # present, but this collector never stores them; only the bit.)
             worktree_dirty = status.stdout.strip("\x00").strip() != ""
     else:
         deadline_exceeded = True

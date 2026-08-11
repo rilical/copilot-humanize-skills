@@ -1467,6 +1467,152 @@ class GitTruncationTests(unittest.TestCase):
         self.assertIn("diff_truncated", evidence.limitations)
         self.assertTrue(evidence.diff_truncated)
 
+    def test_clipped_worktree_status_still_reports_a_dirty_worktree(self):
+        """MINOR: the worktree check is the one phase where clipping cannot make the
+        answer wrong. `git status --porcelain=v1 -z` emits at least one record per
+        dirty entry, so a clipped stream is still a nonempty stream, and "nonempty
+        output means dirty" stays true no matter where the byte cap cut it. The
+        opposite direction cannot happen either: `run_command` only sets
+        `truncated=True` when the raw output was *longer* than the cap, so a clipped
+        result never arrives empty. No extra limitation is warranted, and this test
+        pins that reasoning so a future reader does not "fix" it into an unknown.
+        """
+        repo = repo_fixture.build_repo(self.root)
+        repo_fixture.stage_and_leave_dirty(repo)
+        capabilities = humanize_runtime.preflight(cwd=str(repo), base_ref="main")
+        evidence = _collect_with_phase_overrides(repo, capabilities, {"status": self._clip})
+        self.assertTrue(evidence.worktree_dirty)
+
+
+class GitPathFidelityTests(unittest.TestCase):
+    """A path is the one field a reviewer uses to find the change on disk, so it has
+    to survive collection byte for byte. `git diff --numstat -z` packs three fields
+    into one NUL-terminated record separated by tabs — but only the *first two*
+    separators are structural: everything after the second tab is the path, and a
+    path may itself contain a tab. Splitting the record on every tab therefore
+    truncates such a path at its first embedded tab, and because the truncated name
+    then matches nothing in the name-status stream, the file disappears from the
+    evidence entirely rather than merely being misnamed.
+    """
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+
+    def test_numstat_record_keeps_every_byte_after_the_second_tab(self):
+        text = "3\t1\tapp/we\tird.txt\x00"
+        records = acquisition.parse_numstat_z(text)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["path"], "app/we\tird.txt")
+        self.assertEqual(records[0]["additions"], 3)
+        self.assertEqual(records[0]["deletions"], 1)
+
+    def test_tab_bearing_path_survives_collection_from_a_real_repository(self):
+        repo = repo_fixture.build_repo(self.root)
+        tab_path = "app/we\tird.txt"
+        repo_fixture.add_named_file(repo, tab_path, "one\ntwo\n")
+        capabilities = humanize_runtime.preflight(cwd=str(repo), base_ref="main")
+        evidence = acquisition.collect_git(
+            capabilities, cwd=str(repo), ids=humanize_runtime.SourceIds()
+        )
+        by_path = {item["path"]: item for item in evidence.files}
+        self.assertIn(tab_path, by_path)
+        self.assertEqual(by_path[tab_path]["status"], "A")
+        self.assertEqual(by_path[tab_path]["additions"], 2)
+        self.assertEqual(by_path[tab_path]["deletions"], 0)
+        self.assertFalse(by_path[tab_path]["binary"])
+        # The truncated name must not appear under any spelling, and the file must
+        # not have vanished: both are ways of being confidently wrong about a path.
+        self.assertNotIn("app/we", by_path)
+        expected = sorted(
+            line
+            for line in repo_fixture.git(
+                repo, "diff", "--name-only", "-z", "main", "HEAD"
+            ).split("\x00")
+            if line
+        )
+        self.assertEqual(sorted(by_path), expected)
+
+
+class TransientCapacityTruncationTests(unittest.TestCase):
+    """`MAX_CHANGED_PATHS` caps the file list, and the transient-deletion lineage
+    walk tops that list up after the two-point diff has filled part of it. Dropping
+    a transient record because the cap is already reached is a truncation of this
+    evidence exactly like the two-point cap is, so it has to say so: silently slicing
+    the top-up (or skipping the walk entirely when the cap is already full) returns a
+    file list that looks complete while a real deleted path is missing from it.
+    """
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+
+    def _collect(self, repo):
+        capabilities = humanize_runtime.preflight(cwd=str(repo), base_ref="main")
+        return acquisition.collect_git(
+            capabilities, cwd=str(repo), ids=humanize_runtime.SourceIds()
+        )
+
+    def test_transient_records_beyond_remaining_capacity_are_reported_as_truncated(self):
+        repo = repo_fixture.build_repo(self.root)
+        repo_fixture.write(repo, "app/gone_one.py", "one = 1\n")
+        repo_fixture.write(repo, "app/gone_two.py", "two = 2\n")
+        repo_fixture.git(repo, "add", "-A")
+        repo_fixture.git(repo, "commit", "--quiet", "-m", "Add two doomed modules")
+        repo_fixture.git(repo, "rm", "--quiet", "app/gone_one.py", "app/gone_two.py")
+        repo_fixture.git(repo, "commit", "--quiet", "-m", "Delete both doomed modules")
+        # The two-point diff nets exactly one path (app/service.py), so with the cap
+        # at two there is room for one of the two transient deletions and the other
+        # is necessarily dropped.
+        with mock.patch.object(acquisition, "MAX_CHANGED_PATHS", 2):
+            evidence = self._collect(repo)
+        paths = [item["path"] for item in evidence.files]
+        self.assertEqual(len(paths), 2)
+        self.assertIn("app/service.py", paths)
+        self.assertEqual(
+            len([path for path in paths if path in ("app/gone_one.py", "app/gone_two.py")]), 1
+        )
+        self.assertTrue(evidence.diff_truncated)
+        self.assertIn("diff_truncated", evidence.limitations)
+
+    def test_capacity_filled_by_the_two_point_list_still_reports_omitted_transients(self):
+        """The two-point list can fill the cap exactly, which leaves no room for the
+        lineage top-up at all. `len(counts) > MAX_CHANGED_PATHS` is False in that
+        case, so nothing else marks the evidence incomplete — yet a transient
+        deletion really was dropped.
+        """
+        repo = repo_fixture.build_repo(self.root)
+        repo_fixture.write(repo, "app/kept.py", "kept = 1\n")
+        repo_fixture.git(repo, "add", "-A")
+        repo_fixture.git(repo, "commit", "--quiet", "-m", "Add kept module")
+        repo_fixture.write(repo, "app/gone.py", "gone = 1\n")
+        repo_fixture.git(repo, "add", "-A")
+        repo_fixture.git(repo, "commit", "--quiet", "-m", "Add doomed module")
+        repo_fixture.delete_file(repo, "app/gone.py")
+        with mock.patch.object(acquisition, "MAX_CHANGED_PATHS", 2):
+            evidence = self._collect(repo)
+        paths = sorted(item["path"] for item in evidence.files)
+        self.assertEqual(paths, ["app/kept.py", "app/service.py"])
+        self.assertTrue(evidence.diff_truncated)
+        self.assertIn("diff_truncated", evidence.limitations)
+
+    def test_transient_records_that_all_fit_report_no_truncation(self):
+        """The signal has to stay meaningful: a lineage top-up that fits entirely is
+        not a truncation, and marking it as one would make `diff_truncated` useless.
+        """
+        repo = repo_fixture.build_repo(self.root)
+        repo_fixture.write(repo, "app/gone.py", "gone = 1\n")
+        repo_fixture.git(repo, "add", "-A")
+        repo_fixture.git(repo, "commit", "--quiet", "-m", "Add doomed module")
+        repo_fixture.delete_file(repo, "app/gone.py")
+        evidence = self._collect(repo)
+        paths = sorted(item["path"] for item in evidence.files)
+        self.assertEqual(paths, ["app/gone.py", "app/service.py"])
+        self.assertFalse(evidence.diff_truncated)
+        self.assertNotIn("diff_truncated", evidence.limitations)
+
 
 class GitEvidenceContractTests(unittest.TestCase):
     def test_fields_that_can_be_none_are_annotated_optional(self):
@@ -1486,3 +1632,14 @@ class GitEvidenceContractTests(unittest.TestCase):
         """
         self.assertTrue(callable(acquisition.monotonic))
         self.assertFalse(hasattr(acquisition, "time"))
+
+    def test_evidence_states_that_its_identifiers_stay_untrusted(self):
+        """Paths, branch and base_ref are kept byte-exact rather than redacted,
+        because a reviewer has to be able to copy them back to git. Byte-exact is not
+        trusted: they are attacker-influenceable and carry no per-field trust marker
+        of their own, so the class docstring is the only place that contract can
+        live, and it must not be dropped by a future edit.
+        """
+        doc = acquisition.GitEvidence.__doc__ or ""
+        self.assertIn("untrusted", doc)
+        self.assertIn("never execute", doc)
