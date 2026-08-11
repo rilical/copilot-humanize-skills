@@ -571,6 +571,20 @@ class GitCollectorTests(unittest.TestCase):
         self.assertIn("app/renamed.py", statuses)
         self.assertTrue(statuses["app/renamed.py"].startswith("R"))
 
+    def test_ordinary_two_point_rename_carries_old_path(self):
+        """`_transient_deletions` already attaches `old_path` to a rename-then-delete
+        record (see `GitFidelityTests`), but an ordinary two-point rename — one that
+        survives to HEAD and needs no lineage walk at all — dropped `old_path` on the
+        floor, giving the two rename-record shapes inconsistent fields for the same
+        status family. This is the plain, no-deletion case: rename only, nothing else.
+        """
+        repo = repo_fixture.build_repo(self.root)
+        repo_fixture.rename_file(repo, "app/service.py", "app/renamed.py")
+        evidence = self.collect(repo)
+        by_path = {item["path"]: item for item in evidence.files}
+        self.assertIn("app/renamed.py", by_path)
+        self.assertEqual(by_path["app/renamed.py"]["old_path"], "app/service.py")
+
     def test_deletion_is_recorded_with_status_d(self):
         repo = repo_fixture.build_repo(self.root)
         repo_fixture.write(repo, "app/extra.py", "x = 1\n")
@@ -667,7 +681,17 @@ class GitCollectorTests(unittest.TestCase):
         repo = repo_fixture.build_repo(self.root)
         repo_fixture.stage_and_leave_dirty(repo)
         evidence = self.collect(repo)
-        self.assertTrue(evidence.worktree_dirty)
+        self.assertIs(evidence.worktree_dirty, True)
+
+    def test_clean_worktree_is_reported_as_known_false_not_just_falsy(self):
+        """`worktree_dirty` must distinguish "checked and clean" (`False`) from
+        "never checked" (`None`). A plain falsy check (`assertFalse`) would pass for
+        either, hiding a regression that silently stopped calling `git status` at
+        all. `assertIs` pins the exact value, not merely its truthiness.
+        """
+        repo = repo_fixture.build_repo(self.root)
+        evidence = self.collect(repo)
+        self.assertIs(evidence.worktree_dirty, False)
 
     def test_non_repository_returns_supplied_evidence_mode(self):
         plain = self.root / "plain"
@@ -679,6 +703,9 @@ class GitCollectorTests(unittest.TestCase):
         self.assertEqual(evidence.files, ())
         self.assertEqual(evidence.sources, ())
         self.assertIn("not_a_git_repository", evidence.limitations)
+        # No git command was ever run against a non-repository directory, so
+        # `worktree_dirty` must read as unknown, not as a guessed-clean `False`.
+        self.assertIsNone(evidence.worktree_dirty)
 
 
 class GitFidelityTests(unittest.TestCase):
@@ -914,3 +941,212 @@ class AcquisitionDeadlineTests(unittest.TestCase):
         # file deletions are reached, so nothing transient is reported yet — a
         # silently-skipped partial walk, not a false "nothing was deleted" claim.
         self.assertEqual(transient, ())
+
+
+class PartialAcquisitionWindowTests(unittest.TestCase):
+    """`collect_git` issues its git subprocesses in a fixed order — log, numstat,
+    name-status, (lineage), diff, worktree status — and checks the aggregate
+    deadline before each one. That means every gap between two calls is a partial
+    window where an earlier call already succeeded but a later one did not run. Each
+    test below pins the clock so exactly one such window opens, using a fully mocked
+    `run_command` (so no real subprocess call can itself advance the mocked clock)
+    and a deterministic `time.monotonic` value sequence — never a real sleep.
+    """
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+
+    @staticmethod
+    def _real_result(argv, cwd):
+        """Call the untouched `run_command` to capture a genuine command result
+        before `acquisition.run_command` gets patched, so every mocked reply in
+        these tests is real git output, not a hand-authored fixture.
+        """
+        return acquisition.run_command(argv, cwd=cwd)
+
+    @staticmethod
+    def _clock(values):
+        """A deterministic `time.monotonic` stand-in: yields `values` in order, then
+        repeats the final value forever so any call past the end of the scripted
+        sequence still reads as "deadline long past" instead of raising.
+        """
+        iterator = iter(values)
+        state = {"last": values[-1]}
+
+        def fake_monotonic():
+            try:
+                state["last"] = next(iterator)
+            except StopIteration:
+                pass
+            return state["last"]
+
+        return fake_monotonic
+
+    def test_status_not_matched_before_the_deadline_omits_the_file_record(self):
+        """Finding 1 (CRITICAL): if the deadline expires between the numstat call
+        and the name-status call, `status_by_path` is empty. The old code defaulted
+        every unmatched path to status `"M"` — silently turning this rename into a
+        confidently wrong "modified" record. A file record must never be emitted
+        unless its status was independently matched from name-status; the partial
+        result must instead carry `acquisition_deadline_exceeded`.
+        """
+        repo = repo_fixture.build_repo(self.root)
+        repo_fixture.rename_file(repo, "app/service.py", "app/renamed.py")
+        capabilities = humanize_runtime.preflight(cwd=str(repo), base_ref="main")
+        span = "{0}..HEAD".format(capabilities.merge_base)
+
+        log_result = self._real_result(
+            acquisition.git_argv(
+                "log", "--format=%H%x1f%s", "--max-count={0}".format(humanize_runtime.MAX_COMMITS), span
+            ),
+            str(repo),
+        )
+        numstat_result = self._real_result(
+            acquisition.git_argv("diff", "--numstat", "-z", "-M", capabilities.merge_base, "HEAD"),
+            str(repo),
+        )
+        # Sanity: the rename really does produce exactly one changed path with real
+        # line counts, so the test exercises a genuine partial window, not a no-op.
+        self.assertEqual(len(acquisition.parse_numstat_z(numstat_result.stdout)), 1)
+
+        def fake_run_command(argv, *, cwd, **kwargs):
+            if "log" in argv:
+                return log_result
+            if "--numstat" in argv:
+                return numstat_result
+            raise AssertionError(
+                "no command should run past the acquisition deadline: {0}".format(argv)
+            )
+
+        # start, log-check(True), numstat-check(True), name-status-check(False), and
+        # every check after that also reads as expired via the repeated final value.
+        clock = self._clock([0.0, 0.0, 0.0, 1000.0])
+        with mock.patch.object(acquisition, "run_command", side_effect=fake_run_command), \
+                mock.patch.object(acquisition.time, "monotonic", side_effect=clock):
+            evidence = acquisition.collect_git(
+                capabilities, cwd=str(repo), ids=humanize_runtime.SourceIds()
+            )
+
+        self.assertIn("acquisition_deadline_exceeded", evidence.limitations)
+        self.assertEqual(evidence.files, ())
+
+    def test_worktree_check_skipped_by_the_deadline_is_reported_as_unknown(self):
+        """Finding 2 (IMPORTANT): a genuinely dirty worktree whose status check is
+        skipped by the deadline must read as unknown (`None`), not `False`. `False`
+        would claim the worktree was checked and found clean, which is a confidently
+        wrong claim about a repository that is, in fact, dirty.
+        """
+        repo = repo_fixture.build_repo(self.root)
+        repo_fixture.stage_and_leave_dirty(repo)
+        capabilities = humanize_runtime.preflight(cwd=str(repo), base_ref="main")
+        span = "{0}..HEAD".format(capabilities.merge_base)
+
+        log_result = self._real_result(
+            acquisition.git_argv(
+                "log", "--format=%H%x1f%s", "--max-count={0}".format(humanize_runtime.MAX_COMMITS), span
+            ),
+            str(repo),
+        )
+        numstat_result = self._real_result(
+            acquisition.git_argv("diff", "--numstat", "-z", "-M", capabilities.merge_base, "HEAD"),
+            str(repo),
+        )
+        name_status_result = self._real_result(
+            acquisition.git_argv("diff", "--name-status", "-z", "-M", capabilities.merge_base, "HEAD"),
+            str(repo),
+        )
+        diff_result = self._real_result(
+            acquisition.git_argv("diff", "--unified=3", "-M", capabilities.merge_base, "HEAD"),
+            str(repo),
+        )
+        # A real `git status --porcelain` on this fixture would report dirty; it is
+        # deliberately never called below, proving the skip (not a fresh clean read)
+        # is what produces the unknown result.
+        real_status = self._real_result(
+            acquisition.git_argv("status", "--porcelain=v1", "-z"), str(repo)
+        )
+        self.assertTrue(real_status.stdout.strip("\x00").strip())
+
+        def fake_run_command(argv, *, cwd, **kwargs):
+            if "log" in argv:
+                return log_result
+            if "--numstat" in argv:
+                return numstat_result
+            if "--name-status" in argv:
+                return name_status_result
+            if "--unified=3" in argv:
+                return diff_result
+            raise AssertionError(
+                "no command should run past the acquisition deadline: {0}".format(argv)
+            )
+
+        # start, log/numstat/name-status/remaining-capacity/diff checks all True
+        # (six 0.0 reads), then the final worktree-status check reads as expired.
+        clock = self._clock([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1000.0])
+        with mock.patch.object(acquisition, "run_command", side_effect=fake_run_command), \
+                mock.patch.object(acquisition, "_transient_deletions", return_value=((), False)), \
+                mock.patch.object(acquisition.time, "monotonic", side_effect=clock):
+            evidence = acquisition.collect_git(
+                capabilities, cwd=str(repo), ids=humanize_runtime.SourceIds()
+            )
+
+        self.assertIn("acquisition_deadline_exceeded", evidence.limitations)
+        self.assertIsNone(evidence.worktree_dirty)
+
+    def test_diff_skipped_after_files_populated_marks_diff_incomplete(self):
+        """Finding 3 (IMPORTANT): once `files` is already populated from numstat and
+        name-status, a deadline that skips the unified diff must not leave
+        `diff_text=""` and `diff_truncated=False` — that combination is
+        indistinguishable from a genuinely empty, fully-acquired diff. The skip must
+        mark the diff explicitly incomplete (`diff_truncated=True`) alongside
+        `acquisition_deadline_exceeded`.
+        """
+        repo = repo_fixture.build_repo(self.root)
+        capabilities = humanize_runtime.preflight(cwd=str(repo), base_ref="main")
+        span = "{0}..HEAD".format(capabilities.merge_base)
+
+        log_result = self._real_result(
+            acquisition.git_argv(
+                "log", "--format=%H%x1f%s", "--max-count={0}".format(humanize_runtime.MAX_COMMITS), span
+            ),
+            str(repo),
+        )
+        numstat_result = self._real_result(
+            acquisition.git_argv("diff", "--numstat", "-z", "-M", capabilities.merge_base, "HEAD"),
+            str(repo),
+        )
+        name_status_result = self._real_result(
+            acquisition.git_argv("diff", "--name-status", "-z", "-M", capabilities.merge_base, "HEAD"),
+            str(repo),
+        )
+        self.assertEqual(name_status_result.exit_code, 0)
+        self.assertTrue(acquisition.parse_name_status_z(name_status_result.stdout))
+
+        def fake_run_command(argv, *, cwd, **kwargs):
+            if "log" in argv:
+                return log_result
+            if "--numstat" in argv:
+                return numstat_result
+            if "--name-status" in argv:
+                return name_status_result
+            raise AssertionError(
+                "no command should run past the acquisition deadline: {0}".format(argv)
+            )
+
+        # start, log/numstat/name-status/remaining-capacity checks True (five 0.0
+        # reads), then the diff-acquisition check reads as expired.
+        clock = self._clock([0.0, 0.0, 0.0, 0.0, 0.0, 1000.0])
+        with mock.patch.object(acquisition, "run_command", side_effect=fake_run_command), \
+                mock.patch.object(acquisition, "_transient_deletions", return_value=((), False)), \
+                mock.patch.object(acquisition.time, "monotonic", side_effect=clock):
+            evidence = acquisition.collect_git(
+                capabilities, cwd=str(repo), ids=humanize_runtime.SourceIds()
+            )
+
+        self.assertTrue(evidence.files)
+        self.assertEqual(evidence.diff_text, "")
+        self.assertTrue(evidence.diff_truncated)
+        self.assertIn("diff_truncated", evidence.limitations)
+        self.assertIn("acquisition_deadline_exceeded", evidence.limitations)

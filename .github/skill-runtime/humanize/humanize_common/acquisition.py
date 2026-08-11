@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Optional
 import time
 
 from humanize_common.humanize_runtime import (
@@ -171,7 +172,11 @@ class GitEvidence:
     files: tuple
     diff_text: str
     diff_truncated: bool
-    worktree_dirty: bool
+    # `None` means "never checked" (skipped by the deadline, or no repository to
+    # check at all) — distinct from `False`, which means git status was actually
+    # run and reported clean. Conflating the two would report a genuinely dirty
+    # worktree as confidently clean whenever the check was merely skipped.
+    worktree_dirty: Optional[bool]
     limitations: tuple
     sources: tuple
 
@@ -198,8 +203,10 @@ def collect_git(
     """
     limitations = list(capabilities.notes)
     if not capabilities.in_git_repo:
+        # No git status check ever ran here, so `worktree_dirty` is unknown (`None`),
+        # not a guessed-clean `False`.
         return GitEvidence(
-            None, None, None, None, None, (), (), "", False, False, tuple(limitations), ()
+            None, None, None, None, None, (), (), "", False, None, tuple(limitations), ()
         )
 
     start = time.monotonic()
@@ -273,18 +280,34 @@ def collect_git(
         else:
             deadline_exceeded = True
 
-        status_by_path = {item["path"]: item["status"] for item in statuses}
+        status_by_path = {item["path"]: item for item in statuses}
         merged = []
         for item in counts[:MAX_CHANGED_PATHS]:
-            merged.append(
-                {
-                    "path": item["path"],
-                    "status": status_by_path.get(item["path"], "M"),
-                    "additions": item["additions"],
-                    "deletions": item["deletions"],
-                    "binary": item["binary"],
-                }
-            )
+            status_record = status_by_path.get(item["path"])
+            if status_record is None:
+                # Status was never independently acquired for this path — either the
+                # name-status call never ran (the acquisition deadline expired
+                # between it and the numstat call above) or it ran and simply did
+                # not report this path. Defaulting to `"M"` here previously turned a
+                # real rename or deletion into a confidently wrong "modified" record
+                # whenever that race happened; numstat and name-status must now be
+                # atomic from this result's perspective, so the file is omitted
+                # rather than guessed. `deadline_exceeded` (set above whenever the
+                # name-status check was skipped) documents that this list is partial.
+                continue
+            record = {
+                "path": item["path"],
+                "status": status_record["status"],
+                "additions": item["additions"],
+                "deletions": item["deletions"],
+                "binary": item["binary"],
+            }
+            # An ordinary two-point rename/copy carries the same `old_path` lineage
+            # the transient-deletion records already attach, so both rename shapes
+            # are consistent rather than only one of them keeping the origin path.
+            if status_record.get("old_path"):
+                record["old_path"] = status_record["old_path"]
+            merged.append(record)
         if len(counts) > MAX_CHANGED_PATHS:
             limitations.append("diff_truncated")
         remaining_capacity = MAX_CHANGED_PATHS - len(merged)
@@ -330,11 +353,22 @@ def collect_git(
                 sources.append(diff_source)
         else:
             deadline_exceeded = True
+            # `diff_text` stays `""` here; without this, `diff_truncated` would also
+            # stay `False`, and that combination is indistinguishable from a
+            # genuinely empty, fully-acquired diff. Marking it truncated is a
+            # deliberately incomplete-shaped signal instead of a success-shaped one,
+            # and `acquisition_deadline_exceeded` (appended below) says why.
+            diff_truncated = True
+            if "diff_truncated" not in limitations:
+                limitations.append("diff_truncated")
 
-    worktree_dirty = False
+    worktree_dirty = None
     if time_remains():
         status = run_command(git_argv("status", "--porcelain=v1", "-z"), cwd=cwd)
-        worktree_dirty = status.exit_code == 0 and status.stdout.strip("\x00").strip() != ""
+        # `exit_code != 0` (the status check itself failed) also leaves this
+        # unknown rather than reporting a guessed-clean `False`.
+        if status.exit_code == 0:
+            worktree_dirty = status.stdout.strip("\x00").strip() != ""
     else:
         deadline_exceeded = True
 
