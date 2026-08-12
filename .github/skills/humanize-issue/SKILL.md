@@ -46,7 +46,8 @@ Screenshots and code excerpts are evidence like any other claim: they need an in
 ```bash
 python3 pr-readability-skill/scripts/validate_draft.py --kind issue \
   --title-file <title-file> --body <body-file> \
-  --policy pr-readability-skill/policy/policy.example.json [--context <context-file>]
+  --policy pr-readability-skill/policy/policy.example.json \
+  [--context <context-file>] [--dossier <dossier-file>]
 ```
 
 The validation-result line must be exactly `Validation result: Not run — no validator execution was observed` unless this response shows the validator's exact exit code and JSON stdout inline. A bare `PASS`, `REVIEW`, `BLOCK`, or `ERROR` with no shown output is a fabricated result—use the `Not run` line instead. Never simulate stdout or a tool failure. `PASS` proves configured mechanical checks only—not truth, completeness, privacy, or safety.

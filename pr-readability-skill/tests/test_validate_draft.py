@@ -144,6 +144,22 @@ def v2_typed_inventory(data: dict[str, object]):
     )
 
 
+def valid_dossier() -> str:
+    """A dossier that satisfies every structural requirement of check #13."""
+    return (
+        "## Decision summary\n\n"
+        "Synthetic summary.\n\n"
+        "## Evidence ledger\n\n"
+        "### Focused source excerpts\n\n"
+        "```ruby\n"
+        "## a Ruby comment that is not a dossier heading\n"
+        "index.add(root, member)\n"
+        "```\n\n"
+        "## Conflicts and unknowns\n\n"
+        "## Review map\n"
+    )
+
+
 def v2_context(kind: str = "issue") -> dict[str, object]:
     inventory_data = v2_inventory_data()
     inventory = v2_typed_inventory(inventory_data)
@@ -658,11 +674,18 @@ class ContextVersionTwoTests(ValidatorTestCase):
                 self.assertEqual({item.category for item in findings}, {"context_schema"})
 
     def test_v2_context_with_a_reconciled_package_passes(self):
+        # The package itself is clean, so the only finding left is the
+        # dossier that was never supplied — a review note about a check that
+        # did not run, not a defect in the package.
         data = v2_context()
-        self.assertEqual(validate_context(data, "issue"), [])
+        self.assertEqual(
+            {item.category for item in validate_context(data, "issue")},
+            {"exhibit_dossier_missing"},
+        )
 
         context = self.write_context(data)
-        result = self.validate(context=context)
+        dossier = write(self.work / "dossier.md", valid_dossier())
+        result = self.validate(context=context, dossier=dossier)
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(self.report(result)["status"], "PASS")
 
@@ -711,7 +734,12 @@ class ContextVersionTwoTests(ValidatorTestCase):
         findings = validate_context(data, "issue")
         categories = {item.category for item in findings}
         self.assertIn("exhibit_candidate_coverage", categories)
-        self.assertTrue(categories <= EXHIBIT_BLOCK_CATEGORIES, categories)
+        # The dossier note rides along because no dossier is supplied here;
+        # what matters is that every *package* finding is a blocking one.
+        self.assertTrue(
+            categories - {"exhibit_dossier_missing"} <= EXHIBIT_BLOCK_CATEGORIES,
+            categories,
+        )
 
         context = self.write_context(data)
         result = self.validate(context=context)
@@ -835,18 +863,7 @@ class DossierGateTests(ValidatorTestCase):
         return write(self.work / "context.json", json.dumps(data))
 
     def valid_dossier(self) -> str:
-        return (
-            "## Decision summary\n\n"
-            "Synthetic summary.\n\n"
-            "## Evidence ledger\n\n"
-            "### Focused source excerpts\n\n"
-            "```ruby\n"
-            "## a Ruby comment that is not a dossier heading\n"
-            "index.add(root, member)\n"
-            "```\n\n"
-            "## Conflicts and unknowns\n\n"
-            "## Review map\n"
-        )
+        return valid_dossier()
 
     def test_valid_dossier_passes_the_structure_gate(self):
         context = self.write_context(v2_context())
@@ -882,6 +899,65 @@ class DossierGateTests(ValidatorTestCase):
             "exhibit_dossier_structure",
             {item["category"] for item in self.report(result)["findings"]},
         )
+
+    def test_a_missing_dossier_is_reported_rather_than_passed_over(self):
+        # Silence is the failure mode this whole gate was written to avoid.
+        # Validating an exhibit package without the dossier skips check #13
+        # entirely, and reporting PASS makes an unrun check look like a
+        # passed one. It is a review finding, not a block: the dossier may
+        # legitimately not exist yet.
+        context = self.write_context(v2_context())
+        result = self.validate(context=context)
+        report = self.report(result)
+        self.assertEqual(report["status"], "REVIEW")
+        self.assertIn(
+            "exhibit_dossier_missing", {item["category"] for item in report["findings"]}
+        )
+
+    def test_supplying_the_dossier_clears_the_missing_finding(self):
+        context = self.write_context(v2_context())
+        dossier = write(self.work / "dossier.md", self.valid_dossier())
+        report = self.report(self.validate(context=context, dossier=dossier))
+        self.assertNotIn(
+            "exhibit_dossier_missing", {item["category"] for item in report["findings"]}
+        )
+
+    def test_a_v1_context_is_not_asked_for_a_dossier(self):
+        # v1 has no exhibit package, so there is nothing for a dossier to
+        # carry and nothing was skipped.
+        context = self.write_context(valid_context())
+        report = self.report(self.validate(context=context))
+        self.assertEqual(report["status"], "PASS")
+        self.assertNotIn(
+            "exhibit_dossier_missing", {item["category"] for item in report["findings"]}
+        )
+
+
+class DossierFlagDocumentationTests(unittest.TestCase):
+    """A flag the published instructions never mention will never be used.
+
+    `--dossier` is what makes the dossier structure check run at all. It
+    existed in the parser while both skills documented a command line
+    without it, which is why the gate never ran in production.
+    """
+
+    SKILLS_ROOT = Path(__file__).resolve().parents[2] / ".github" / "skills"
+
+    def skill_text(self, name: str) -> str:
+        return (self.SKILLS_ROOT / name / "SKILL.md").read_text(encoding="utf-8")
+
+    def test_both_skills_document_the_dossier_flag(self):
+        for name in ("humanize-issue", "humanize-pr"):
+            with self.subTest(skill=name):
+                self.assertIn("--dossier", self.skill_text(name))
+
+    def test_the_flag_is_documented_on_the_validator_command(self):
+        for name in ("humanize-issue", "humanize-pr"):
+            with self.subTest(skill=name):
+                text = self.skill_text(name)
+                block = text[text.index("validate_draft.py") :]
+                block = block[: block.index("```")]
+                self.assertIn("--dossier", block)
 
 
 class ExhibitFindingDetailTests(ValidatorTestCase):

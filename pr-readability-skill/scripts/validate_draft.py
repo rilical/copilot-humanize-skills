@@ -64,7 +64,14 @@ MAX_CONTEXT_DEPTH = 12
 MAX_CONTEXT_LIST_ITEMS = 1000
 MAX_CONTEXT_STRING_CHARS = 100000
 
-EXHIBIT_REVIEW_CATEGORIES = {"exhibit_code_assignment_review"}
+EXHIBIT_REVIEW_CATEGORIES = {
+    "exhibit_code_assignment_review",
+    # A dossier that was never supplied means check #13 never ran. Reporting
+    # that as a clean pass makes an unrun check indistinguishable from a
+    # passed one, so the omission is surfaced — as REVIEW, because the
+    # dossier may legitimately not exist yet.
+    "exhibit_dossier_missing",
+}
 # Every other exhibit finding is a coverage or integrity defect: the package
 # claims to account for its evidence and demonstrably does not. A defect a
 # human has to decide about is not the same as a defect a human has to fix,
@@ -115,7 +122,12 @@ ERROR_CATEGORIES = {
 }
 
 PRIVATE_KEY_RE = re.compile(
-    r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----",
+    # The BEGIN marker alone is the leak: by the time an END line arrives the
+    # key material has already been published, and a truncated paste that
+    # keeps only the opening line is the common accidental shape. The key
+    # type is left open because new ones keep being minted, and `PGP PRIVATE
+    # KEY BLOCK` carries a trailing word the old alternation could not reach.
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----",
     re.IGNORECASE,
 )
 GITHUB_TOKEN_RE = re.compile(
@@ -126,11 +138,27 @@ GITHUB_TOKEN_RE = re.compile(
 # not, so a key that reached a body outside the exhibit pipeline was caught
 # only by the generic entropy heuristic, which merely asks for review.
 AWS_ACCESS_KEY_RE = re.compile(r"\b(?:AKIA|ASIA|ABIA|ACCA|AIDA|AROA|ANPA|ANVA)[0-9A-Z]{16}\b")
-AUTHORIZATION_RE = re.compile(
-    r"\bauthorization\s*:\s*(?P<value>\S+(?:[ \t]+\S+)?)",
+AUTHORIZATION_KEY_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(?P<q>[\"'`]?)authorization(?P=q)[ \t]*\]?[ \t]*[:=,][ \t]*",
     re.IGNORECASE,
 )
-AUTHORIZATION_TOKEN_RE = re.compile(r"[A-Za-z0-9*._~+/=-]+")
+AUTHORIZATION_SCHEMES = frozenset(
+    {
+        "basic",
+        "bearer",
+        "digest",
+        "token",
+        "negotiate",
+        "ntlm",
+        "hoba",
+        "mutual",
+        "oauth",
+        "apikey",
+        "signature",
+        "gssapi",
+        "aws4-hmac-sha256",
+    }
+)
 AUTHORIZATION_PROSE_WORDS = {
     "authentication",
     "documentation",
@@ -144,10 +172,41 @@ AUTHORIZATION_PROSE_WORDS = {
     "token",
     "value",
     "values",
+    # An ordinary Ruby keyword argument is `authorization: nil`, and calling
+    # that a leaked credential makes the validator unusable on Ruby.
+    "nil",
+    "null",
+    "none",
+    "undefined",
+    "empty",
+    "unset",
+    "true",
+    "false",
+    "required",
+    "optional",
+    "missing",
+    "absent",
+    "present",
+    "type",
+    "types",
+    "code",
+    "error",
+    "params",
+    "param",
 }
+IDENTIFIER_CHAIN_RE = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+\Z")
+PLAIN_WORD_RE = re.compile(r"\A[A-Za-z_]+\Z")
+MASKED_VALUE_RE = re.compile(r"\A[*x\u2022]{6,}\Z")
+QUOTE_CHARACTERS = "\"'`"
 SENSITIVE_ASSIGNMENT_RE = re.compile(
-    r"\b(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)"
-    r"\b[`'\"]?\s*[:=]\s*[`'\"]?[^\s`'\"]+",
+    # The name may carry qualifying components on either side: a secret is
+    # nearly always written down under a qualified name, and there is no
+    # word boundary inside `AWS_SECRET_ACCESS_KEY`, so a `\b` anchor never
+    # saw the most common way to spell this leak. The leading qualifier is a
+    # lookbehind rather than a repeated group because `(?:[A-Za-z0-9]+[_-])*`
+    # nests `+` inside `*` and backtracks catastrophically.
+    r"(?<![A-Za-z0-9])(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)"
+    r"(?:[_-][A-Za-z0-9]+)*[`'\"]?\s*[:=]\s*[`'\"]?[^\s`'\"]+",
     re.IGNORECASE,
 )
 URL_USERINFO_RE = re.compile(
@@ -364,34 +423,68 @@ def _looks_high_entropy(value: str) -> bool:
 
 
 def _looks_like_authorization_credential(value: str) -> bool:
+    value = value.strip()
+    if not value:
+        return False
+    # `authorization: :bearer` in Ruby names a symbol, not a credential.
+    if value.startswith(":"):
+        return False
+
     parts = value.split()
-    if len(parts) == 1:
-        scheme, token = "", parts[0]
-    elif len(parts) == 2:
-        scheme, token = parts
-    else:
+    first = parts[0].lower().rstrip(":")
+    if first in AUTHORIZATION_SCHEMES:
+        remainder = value[len(parts[0]):].strip().strip(QUOTE_CHARACTERS)
+        # A Digest header is a comma-separated parameter list, so the
+        # credential is not the second whitespace-delimited token.
+        return len(remainder) >= 4
+
+    if len(parts) != 1:
+        # Without a scheme, several words are prose or an expression.
         return False
 
-    token = token.rstrip(".,;:!?)]}")
-    if not AUTHORIZATION_TOKEN_RE.fullmatch(token):
+    token = parts[0].strip(QUOTE_CHARACTERS).rstrip(".,;:!?)]}")
+    if not token:
         return False
-    if len(token) >= 6 and set(token) == {"*"}:
+    if MASKED_VALUE_RE.match(token):
         return True
-
     if token.lower() in AUTHORIZATION_PROSE_WORDS:
         return False
-    if scheme.lower() in {"bearer", "basic"}:
-        return len(token) >= 4
+    # `authorization: request.headers.authorization` forwards a value; it
+    # does not contain one, however long the chain gets. A bare word is
+    # prose only while it stays word-length — an alphabetic run of 16 or
+    # more characters is credential-shaped, not English.
+    if IDENTIFIER_CHAIN_RE.match(token):
+        return False
+    if PLAIN_WORD_RE.match(token) and len(token) < 16:
+        return False
     return len(token) >= 16
 
 
+def _authorization_values(text: str) -> Iterable[tuple[int, str]]:
+    """Yield ``(offset, value)`` for every authorization key in ``text``."""
+    for match in AUTHORIZATION_KEY_RE.finditer(text):
+        start = match.end()
+        if start >= len(text):
+            continue
+        opening = text[start]
+        if opening in QUOTE_CHARACTERS:
+            closing = text.find(opening, start + 1)
+            newline = text.find("\n", start + 1)
+            if closing == -1 or (newline != -1 and newline < closing):
+                continue
+            yield match.start(), text[start + 1:closing]
+            continue
+        end = text.find("\n", start)
+        yield match.start(), text[start:] if end == -1 else text[start:end]
+
+
 def _authorization_findings(label: str, text: str) -> Iterable[Finding]:
-    for match in AUTHORIZATION_RE.finditer(text):
-        if _looks_like_authorization_credential(match.group("value")):
+    for offset, value in _authorization_values(text):
+        if _looks_like_authorization_credential(value):
             yield Finding(
                 "authorization_header",
                 label,
-                _line_number(text, match.start()),
+                _line_number(text, offset),
             )
 
 
@@ -552,6 +645,25 @@ def _exhibit_findings(data: dict, dossier: str | None = None) -> list[Finding]:
         )
         if finding not in findings:
             findings.append(finding)
+    # Check #13 only runs when a dossier is handed over. Without one it was
+    # skipped in silence, so a package validated without `--dossier`
+    # reported exactly what a package with a checked dossier reported — an
+    # unrun check was indistinguishable from a passed one. This is raised
+    # here rather than inside `validate_exhibit_context` because it is a
+    # fact about how this command was invoked, not about the package: the
+    # runtime function takes `dossier` as an optional argument and its other
+    # callers are not making a user-facing choice by omitting it. REVIEW
+    # rather than BLOCK, because the dossier may not exist yet.
+    if dossier is None:
+        findings.append(
+            Finding(
+                "exhibit_dossier_missing",
+                "context",
+                1,
+                "",
+                "no dossier was supplied, so the dossier structure check did not run",
+            )
+        )
     return findings
 
 
