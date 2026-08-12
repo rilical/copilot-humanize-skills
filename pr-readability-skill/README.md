@@ -140,7 +140,7 @@ cd pr-readability-skill
 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
-That is 674 tests and takes about a minute. `python3 scripts/benchmark_contract.py` runs the fixture and digest contract on its own and prints a one-line summary.
+That takes about a minute and prints its own count; the suite is the source of truth, so no number is repeated here. `python3 scripts/benchmark_contract.py` runs the fixture and digest contract on its own and prints a one-line summary.
 
 The pre-hardening v2 skills won 12 of 14 blinded comparisons under the primary pass of 14 independent per-case scorers (an earlier single-scorer pass gave 9 of 14; the difference is how strictly a bare `PASS` line was gated), returned validator `PASS` on 14 of 14 bodies and titles, and had a median body about 4.8× shorter than v1. The benchmark also exposed a defect: every v2 draft reported a bare `PASS` without the required evidence. The skills and harness were hardened, and the affected-case recheck succeeded; a full hardened benchmark rerun remains the pending confirmatory step. See [`evals/results/BENCHMARK.md`](./evals/results/BENCHMARK.md).
 

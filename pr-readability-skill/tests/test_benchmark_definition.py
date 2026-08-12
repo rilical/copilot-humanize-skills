@@ -914,9 +914,6 @@ def _suites():
 
     return SUITES
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class ScoredSkillReferencePinningTests(unittest.TestCase):
     """Reference files the scored skills load are scored inputs.
@@ -990,3 +987,7 @@ class ExtensionGateHonestyTests(unittest.TestCase):
         note = rubric.get("extension_hard_gates_status", "")
         self.assertIn("not scored", note.lower())
         self.assertIn("issue_pr", note)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -105,9 +105,13 @@ class TestSkillFrontmatter(unittest.TestCase):
         text = _normalized(SKILL_MD)
         # Trigger: a reply inside an existing thread, including a file/line
         # review thread. Excluding those threads contradicted the skill body,
-        # which routes a single review-thread reply here.
+        # which routes a single review-thread reply here. Assert the full
+        # inclusive phrase: the bare substring "file/line review comment"
+        # also appears in the exclusion wording, so it passes either way.
         self.assertIn("reply inside an existing", text)
-        self.assertIn("file/line review comment", text)
+        self.assertIn(
+            "or file/line review comment thread that already has history", text
+        )
         # ... explicitly NOT any of: new issue/PR body, review digest, explanation
         self.assertIn("not for a new issue or PR body", text)
         self.assertIn("free-form explanation", text)

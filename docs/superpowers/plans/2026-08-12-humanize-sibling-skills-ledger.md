@@ -149,12 +149,14 @@ branch's superset of pinned paths and regenerating digests.
 
 The rule behind Task 15 is that this branch must not modify evidence-branch
 behavior, and that still holds. Measured against `rilical-humanize-evidence-exhibits`
-rather than against `d8b9bb9`, the diff is sibling-only. A per-file digest
-comparison of `exhibits.py`, `humanize_runtime.py`, `validate_draft.py`, and their
-tests at `3be583d` against this branch shows them byte-identical. The test count
-rose rather than fell when the cherry-pick landed, which is the check that no
-safety behavior was dropped. The pull request stacks on the evidence pull request
-for this reason.
+rather than against `d8b9bb9`, the diff is sibling work plus one documentation
+correction: `demo/evidence-exhibits/README.md`, described in D10. No evidence
+runtime or test file is touched. A per-file digest comparison of `exhibits.py`,
+`humanize_runtime.py`, `validate_draft.py`, and their tests at `3be583d` against
+this branch shows them byte-identical, which is the check that no safety
+behavior was dropped. The test count also rose rather than fell when the
+cherry-pick landed, though that is corroboration, not proof.
+The pull request stacks on the evidence pull request for this reason.
 
 ### D9 — Scored skill reference files were unpinned until integration review
 
@@ -180,6 +182,10 @@ and states what happens without it. It changes no validator behavior and weakens
 no check; it makes the documented invocation exercise one more check than before.
 `tests/test_demo_commands.py` now extracts the command each demo README prints and
 runs it, so a README that promises a result has to keep earning it.
+
+This README is the one evidence-owned file this branch modifies, which is why D8
+describes the diff against the evidence branch as sibling work plus this
+correction rather than as sibling-only.
 
 ## Confirmatory benchmark (issue_pr, 28 cells)
 

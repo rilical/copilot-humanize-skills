@@ -140,10 +140,6 @@ class InvariantConformanceTests(unittest.TestCase):
             self.assertIn("## Hard stops", skill_md.read_text(encoding="utf-8"))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 NEW_SKILLS = ("humanize-explanation", "humanize-comment", "humanize-review")
 
 MARKER_BEGIN = "<!-- INVARIANT-CORE:BEGIN v1 -->"
@@ -245,18 +241,35 @@ class ExactLiteralContiguityTests(unittest.TestCase):
     """The required lines must be copyable, so they cannot be line-wrapped.
 
     A wrapped literal still reads correctly to a human but stops being the
-    exact string a drafter is told to emit verbatim.
+    exact string a drafter is told to emit verbatim. Asserting the literal
+    merely appears somewhere is not enough: the original defect was one
+    wrapped occurrence sitting alongside a contiguous one, which any
+    "appears at least once" check passes. Counting contiguous occurrences
+    against whitespace-normalized ones catches a single wrapped copy.
     """
 
-    def test_validation_literal_is_never_wrapped_in_any_skill(self):
-        literal = REQUIRED_LITERALS[0]
-        for path in sorted(SKILLS_ROOT.glob("humanize-*/SKILL.md")):
+    def test_required_literals_are_never_wrapped_in_any_skill(self):
+        paths = sorted(SKILLS_ROOT.glob("humanize-*/SKILL.md"))
+        self.assertEqual(len(paths), 5, "expected five skills to check")
+        for path in paths:
             text = path.read_text(encoding="utf-8")
-            if "Validation result: Not run" not in text:
-                continue
-            with self.subTest(skill=path.parent.name):
-                self.assertIn(
-                    literal,
-                    text,
-                    f"{path.parent.name}: validation literal is wrapped",
-                )
+            normalized = " ".join(text.split())
+            for literal in REQUIRED_LITERALS:
+                with self.subTest(skill=path.parent.name, literal=literal[:32]):
+                    contiguous = text.count(literal)
+                    total = normalized.count(literal)
+                    self.assertGreaterEqual(
+                        total,
+                        1,
+                        f"{path.parent.name}: literal missing entirely",
+                    )
+                    self.assertEqual(
+                        contiguous,
+                        total,
+                        f"{path.parent.name}: {total - contiguous} of {total} "
+                        f"occurrence(s) of {literal!r} are line-wrapped",
+                    )
+
+
+if __name__ == "__main__":
+    unittest.main()
