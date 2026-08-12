@@ -132,6 +132,26 @@ lists it as read-only. The three new skills already state their validation bound
 honestly and always emit the `Not run` line. No validator kind was added, and no
 validator support was claimed for the new artifact types.
 
+## Confirmatory benchmark (issue_pr, 28 cells)
+
+- State: NOT RUN
+- Reason: model generation is not reachable non-interactively in this execution
+  environment. `pr-readability-skill/scripts/` contains only
+  `benchmark_contract.py`, `refresh_manifest_digests.py`, and
+  `validate_draft.py` — there is no generation harness — and no model API
+  credential is present in the environment. No cell could be produced, so no
+  result is estimated, simulated, or carried over from an earlier run.
+- Precondition that did hold: the fixture corpus is still pinned.
+  `python3 scripts/benchmark_contract.py` printed
+  `BENCHMARK CONTRACT OK: 14 fixtures, 19 SHA-256 entries verified`
+  immediately before the attempt, so a future run starts from the same bytes.
+- Consequence: no effectiveness claim is made for the `issue_pr` suite in this
+  cycle, and none is made for any sibling suite. The deterministic contract,
+  invariant, and trigger tests are unaffected and continue to gate the sibling
+  skills. This NOT RUN is never to be summarized as a pass.
+- Follow-up: run the 28 cells in an environment with model access before any
+  external effectiveness claim is published.
+
 ## Task status
 
 Tasks 5, 8, and 11 arrived complete with their own review evidence. Remaining tasks
