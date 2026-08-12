@@ -27,6 +27,7 @@ judgment belongs to the render package and, ultimately, to a human reviewer.
 from __future__ import annotations
 
 from dataclasses import dataclass, fields, replace
+import re
 from typing import Sequence
 from urllib.parse import urlsplit, urlunsplit
 import hashlib
@@ -164,6 +165,25 @@ def _scan_texts(texts: Sequence) -> "tuple[tuple, tuple]":
     return tuple(cleaned_values), tuple(codes)
 
 
+_EXCERPT_WITHHOLDING_CODES = frozenset({"protected_value_excluded", "injection_text_ignored"})
+_REDACTION_MARKER_RE = re.compile(r"\[protected value removed: [a-z_]+\]")
+
+
+def _codes_withhold_excerpt(codes) -> bool:
+    """Return whether these scan codes mean the excerpt must not be published.
+
+    A protected literal is the obvious case. Embedded instruction text is
+    the less obvious one and was previously missing: an excerpt carrying a
+    directive was scanned, flagged `injection_text_ignored`, and then
+    serialized verbatim anyway. Publishing it quotes the instruction into a
+    durable artifact a later reader — or a later model — may act on, which
+    is the whole failure mode the scan exists to prevent. Both codes mean
+    the same thing here: the text stays out, and only its digest and
+    provenance remain.
+    """
+    return bool(_EXCERPT_WITHHOLDING_CODES.intersection(codes))
+
+
 def _text_has_protected_value(text: object) -> bool:
     """Detect (never rewrite) a protected literal inside a raw text field.
 
@@ -180,6 +200,12 @@ def _text_has_protected_value(text: object) -> bool:
     """
     if not isinstance(text, str) or not text:
         return False
+    # A field withheld on the way out carries a redaction marker on the way
+    # back in. Treating the marker itself as protected keeps a restored
+    # inventory blocked instead of letting the round-trip launder a tainted
+    # field into an apparently clean one.
+    if _REDACTION_MARKER_RE.search(text):
+        return True
     _, codes = scan_and_redact(text)
     return "protected_value_excluded" in codes
 
@@ -286,30 +312,33 @@ class RawCodeEvidence:
         _validate_member("RawCodeEvidence.origin", self.origin, ORIGIN_VALUES)
         _validate_member("RawCodeEvidence.availability", self.availability, AVAILABILITY_STATES)
         _validate_member("RawCodeEvidence.materiality", self.materiality, MATERIALITY_STATES)
-        # The digest is derived from the text whenever the text is present,
-        # so a caller cannot pin a digest that does not describe what they
-        # supplied. It is only accepted from the caller when the excerpt is
-        # already withheld — the round-trip of a published inventory, where
-        # the digest is the only remaining handle on the original bytes.
-        derived_digest = _excerpt_content_sha256(self.excerpt)
-        if derived_digest is not None or not self.excerpt_sha256:
-            object.__setattr__(self, "excerpt_sha256", derived_digest)
         # Scan codes may only accumulate. A withheld excerpt scans clean
         # because there is nothing left to scan, so the codes recorded when
         # it was withheld have to survive the round-trip; and a supplied
-        # code can never be dropped by a re-scan that disagrees.
+        # code can never be dropped by a re-scan that disagrees. This runs
+        # before the digest because whether a pinned digest may be kept
+        # depends on whether these codes say the excerpt was withheld.
         recorded = _normalize_str_tuple(self.excerpt_scan_codes)
         rescanned = _scan_excerpt_codes(self.excerpt)
-        object.__setattr__(
-            self,
-            "excerpt_scan_codes",
-            tuple(sorted(set(recorded) | set(rescanned))),
-        )
+        codes = tuple(sorted(set(recorded) | set(rescanned)))
+        object.__setattr__(self, "excerpt_scan_codes", codes)
+        # The digest is derived from the text whenever the text is present,
+        # so a caller cannot pin a digest that does not describe what they
+        # supplied. A pinned digest is honoured in exactly one case: the
+        # excerpt was withheld, and the digest is the only remaining handle
+        # on the original bytes. With no text and nothing withheld there are
+        # no original bytes for a digest to describe, so it is dropped
+        # rather than carried as an unfalsifiable claim.
+        derived_digest = _excerpt_content_sha256(self.excerpt)
+        if derived_digest is not None:
+            object.__setattr__(self, "excerpt_sha256", derived_digest)
+        elif not (self.excerpt_sha256 and _codes_withhold_excerpt(codes)):
+            object.__setattr__(self, "excerpt_sha256", None)
 
     @property
     def excerpt_withheld(self) -> bool:
         """True when the excerpt is blocked and must never be published."""
-        return "protected_value_excluded" in self.excerpt_scan_codes
+        return _codes_withhold_excerpt(self.excerpt_scan_codes)
 
 
 @dataclass(frozen=True)
@@ -884,9 +913,14 @@ class CodeExcerptCandidate:
             tuple(excerpt_codes) + tuple(prose_codes) + tuple(limitation_codes)
         )
         locator_protected = _text_has_protected_value(raw.locator)
+        # Embedded instruction text is withheld on the same terms as a
+        # protected literal. `scan_code_excerpt` already refuses to return
+        # the directive text, so keeping the candidate `safe` published an
+        # excerpt the scanner had declined to hand over — the omission read
+        # as a clean pass instead of the deliberate withholding it was.
         privacy_state = (
             "blocked"
-            if ("protected_value_excluded" in excerpt_codes or locator_protected)
+            if (_codes_withhold_excerpt(excerpt_codes) or locator_protected)
             else "safe"
         )
         normalized_locator = (
@@ -1299,6 +1333,16 @@ def _code_privacy_detail(candidate: CodeExcerptCandidate) -> str:
             "a protected value was detected while scanning this candidate's excerpt or "
             "locator; it is blocked outright"
         )
+    # An excerpt withheld for embedded instruction text needs its own
+    # wording: naming a "secret pattern" would misdescribe the finding to
+    # whoever reads the omission, and the reason a directive is withheld is
+    # not that it is confidential but that republishing it would carry the
+    # instruction forward into a durable artifact.
+    if "injection_text_ignored" in candidate.scan_codes:
+        return (
+            "embedded instruction text was detected in this excerpt; it is withheld "
+            "rather than quoted, and only its digest and locator are reported"
+        )
     return "a high-confidence secret pattern was detected in this excerpt"
 
 
@@ -1480,6 +1524,43 @@ def _scan_excerpt_codes(excerpt: object) -> tuple:
     return tuple(scan_code_excerpt(excerpt)[1])
 
 
+_WITHHELD_FIELD_MARKER = "[protected value removed: raw_field]"
+
+
+def _withhold_protected_fields(result: dict, raw, field_names) -> None:
+    """Replace any raw text field carrying a protected value with a marker.
+
+    The raw inventory is a *public* artifact, and `excerpt` was not the only
+    text on it. A locator, an image reference, and a provenance note are all
+    free text supplied by whoever assembled the evidence, and all three were
+    serialized verbatim — so a URL with embedded credentials, or a note that
+    happens to quote an access key, left the process in the clear even
+    though the candidate built from that same raw item correctly refused to
+    publish it.
+
+    The field is replaced rather than nulled. A locator is structurally a
+    non-empty string, and a published inventory is meant to round-trip back
+    through `RawImageEvidence`/`RawCodeEvidence`; nulling would either break
+    that contract or, worse, read as "no locator was ever supplied" — a
+    materially different and misleading claim than "a locator was supplied
+    and is being withheld". The marker is the same one `scan_and_redact`
+    writes, so a restored item is detected as protected again and stays
+    blocked. Reconciliation is unaffected: it keys on `inventory_id`,
+    `content_sha256`, and the scan codes, none of which are touched here.
+    """
+    for name in field_names:
+        if _text_has_protected_value(getattr(raw, name, None)):
+            result[name] = _WITHHELD_FIELD_MARKER
+
+
+def _raw_image_evidence_to_jsonable(raw: "RawImageEvidence") -> dict:
+    result = {}
+    for field in fields(raw):
+        result[field.name] = _to_jsonable(getattr(raw, field.name))
+    _withhold_protected_fields(result, raw, ("reference", "locator", "provenance"))
+    return result
+
+
 def _raw_code_evidence_to_jsonable(raw: "RawCodeEvidence") -> dict:
     """Serialize raw code evidence, withholding a blocked excerpt entirely.
 
@@ -1501,6 +1582,7 @@ def _raw_code_evidence_to_jsonable(raw: "RawCodeEvidence") -> dict:
         result[field.name] = _to_jsonable(getattr(raw, field.name))
     if raw.excerpt_withheld:
         result["excerpt"] = None
+    _withhold_protected_fields(result, raw, ("locator",))
     return result
 
 
@@ -1519,6 +1601,8 @@ def _to_jsonable(value):
         return _code_excerpt_candidate_to_jsonable(value)
     if isinstance(value, RawCodeEvidence):
         return _raw_code_evidence_to_jsonable(value)
+    if isinstance(value, RawImageEvidence):
+        return _raw_image_evidence_to_jsonable(value)
     if is_dataclass_instance(value):
         return {field.name: _to_jsonable(getattr(value, field.name)) for field in fields(value)}
     if isinstance(value, (tuple, list)):

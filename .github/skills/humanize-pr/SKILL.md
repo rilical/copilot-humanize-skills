@@ -86,7 +86,8 @@ When draft files exist, run:
 ```bash
 python3 pr-readability-skill/scripts/validate_draft.py --kind pr \
   --title-file <title-file> --body <body-file> \
-  --policy pr-readability-skill/policy/policy.example.json [--context <context-file>]
+  --policy pr-readability-skill/policy/policy.example.json \
+  [--context <context-file>] [--dossier <dossier-file>]
 ```
 
 Replace the default only after observing exit code and exact JSON stdout, and only by showing them inline. A bare `PASS`, `REVIEW`, `BLOCK`, or `ERROR` with no shown output is a fabricated result—keep the `Not run` line instead. Never simulate output. `PASS` proves configured mechanical checks only—not truth, completeness, privacy, safety, or publication readiness.

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import fields
+import re
 import unittest
 
 from tests.fixtures import REPO_ROOT, add_runtime_to_syspath
@@ -76,6 +77,38 @@ def _resolve(schema: dict, root: dict) -> dict:
     return schema
 
 
+SUPPORTED_KEYWORDS = frozenset(
+    {
+        "$comment",
+        "$defs",
+        "$id",
+        "$ref",
+        "$schema",
+        "additionalProperties",
+        "allOf",
+        "anyOf",
+        "const",
+        "description",
+        "else",
+        "enum",
+        "if",
+        "items",
+        "maxItems",
+        "maxLength",
+        "minItems",
+        "minLength",
+        "not",
+        "oneOf",
+        "pattern",
+        "properties",
+        "required",
+        "then",
+        "title",
+        "type",
+    }
+)
+
+
 def validate(schema: dict, data: object, root: dict, path: str = "$") -> list:
     """Return a list of `"<path>: <keyword>"` errors; empty means valid."""
     schema = _resolve(schema, root)
@@ -83,6 +116,17 @@ def validate(schema: dict, data: object, root: dict, path: str = "$") -> list:
         return []
     if schema is False:
         return ["{0}: false".format(path)]
+
+    # A keyword this validator does not implement is silently ignored, which
+    # turns the contract test into a rubber stamp: the schema would tighten,
+    # every fixture would keep passing, and nobody would learn the constraint
+    # was never checked. Failing loudly on an unknown keyword is the only way
+    # this test can honestly claim to enforce the schema it reads.
+    unsupported = sorted(set(schema) - SUPPORTED_KEYWORDS)
+    if unsupported:
+        raise ValueError(
+            "{0}: unsupported schema keyword(s): {1}".format(path, ", ".join(unsupported))
+        )
 
     errors = []
     declared = schema.get("type")
@@ -101,6 +145,9 @@ def validate(schema: dict, data: object, root: dict, path: str = "$") -> list:
             errors.append("{0}: minLength".format(path))
         if "maxLength" in schema and len(data) > schema["maxLength"]:
             errors.append("{0}: maxLength".format(path))
+        # `pattern` is unanchored in JSON Schema, so `search`, not `match`.
+        if "pattern" in schema and not re.search(schema["pattern"], data):
+            errors.append("{0}: pattern".format(path))
 
     if isinstance(data, list):
         if "minItems" in schema and len(data) < schema["minItems"]:
@@ -129,6 +176,10 @@ def validate(schema: dict, data: object, root: dict, path: str = "$") -> list:
 
     for branch in schema.get("allOf") or ():
         errors.extend(validate(branch, data, root, path))
+    # `not` inverts: the subschema matching is the failure. Without it every
+    # exclusion the schema expresses was read as an unconditional pass.
+    if "not" in schema and not validate(schema["not"], data, root, path):
+        errors.append("{0}: not".format(path))
     for keyword in ("anyOf", "oneOf"):
         branches = schema.get(keyword)
         if not branches:
@@ -185,6 +236,51 @@ class SchemaSubsetValidatorTests(unittest.TestCase):
         root = {"oneOf": [{"type": "string"}, {"type": "integer"}]}
         self.assertEqual(validate(root, "text", root), [])
         self.assertEqual(validate(root, [], root), ["$: oneOf"])
+
+    def test_not_rejects_an_instance_the_inner_schema_accepts(self):
+        # The published schema uses `not` to say a v1 context may not carry
+        # evidence at all. A validator that silently ignores `not` reports
+        # that document as valid, which is the opposite of what it means.
+        root = {"not": {"type": "string"}}
+        self.assertEqual(validate(root, 7, root), [])
+        self.assertEqual(validate(root, "text", root), ["$: not"])
+
+    def test_not_composes_with_anyof_the_way_the_schema_uses_it(self):
+        root = {
+            "not": {
+                "anyOf": [{"required": ["images"]}, {"required": ["code_excerpts"]}]
+            }
+        }
+        self.assertEqual(validate(root, {"title": "t"}, root), [])
+        self.assertEqual(validate(root, {"images": []}, root), ["$: not"])
+
+    def test_pattern_is_enforced_on_strings(self):
+        # `excerpt_sha256` is constrained by `pattern`, and a digest field
+        # that accepts any string is not a constraint at all.
+        root = {"type": "string", "pattern": r"\A[0-9a-f]{4}\Z"}
+        self.assertEqual(validate(root, "abcd", root), [])
+        self.assertEqual(validate(root, "ABCD", root), ["$: pattern"])
+        self.assertEqual(validate(root, "abcde", root), ["$: pattern"])
+
+    def test_pattern_is_ignored_for_non_strings(self):
+        root = {"pattern": r"\A[0-9a-f]+\Z"}
+        self.assertEqual(validate(root, 12, root), [])
+
+    def test_an_unsupported_keyword_is_refused_rather_than_ignored(self):
+        # This validator covers a deliberate subset of JSON Schema. Silently
+        # skipping a keyword it does not implement would let a real
+        # constraint be added to the published schema and quietly go
+        # unchecked here, so an unknown keyword is an error in the test
+        # suite, not a shrug.
+        root = {"type": "object", "propertyNames": {"type": "string"}}
+        with self.assertRaises(ValueError) as caught:
+            validate(root, {}, root)
+        self.assertIn("propertyNames", str(caught.exception))
+
+    def test_every_keyword_in_the_published_schema_is_supported(self):
+        schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+        # Reaching every branch is the point; an unsupported keyword raises.
+        self.assertEqual(validate(schema, json.loads(DEMO_ARTIFACT.read_text("utf-8")), schema), [])
 
 
 class DemoArtifactContractTests(unittest.TestCase):

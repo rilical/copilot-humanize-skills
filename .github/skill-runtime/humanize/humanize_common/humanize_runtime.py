@@ -421,6 +421,201 @@ def validate_against(schema: dict, data, path: str = "$") -> tuple:
     return tuple(errors)
 
 
+_AUTHORIZATION_KEY_RE = re.compile(
+    r"(?i)(?<![A-Za-z0-9_])(?P<q>[\"'`]?)authorization(?P=q)[ \t]*\]?[ \t]*[:=,][ \t]*"
+)
+
+# Schemes RFC 9110 and common practice put in front of a credential. The
+# scheme is what turns "a word followed by a blob" into "a credential".
+_AUTHORIZATION_SCHEMES = frozenset(
+    {
+        "basic",
+        "bearer",
+        "digest",
+        "token",
+        "negotiate",
+        "ntlm",
+        "hoba",
+        "mutual",
+        "oauth",
+        "apikey",
+        "signature",
+        "gssapi",
+        "aws4-hmac-sha256",
+    }
+)
+
+# Words that appear where a credential would sit but are plainly not one.
+# `nil` leads this list for a reason: `authorization: nil` is an ordinary
+# Ruby keyword argument, and treating it as a leaked credential made the
+# scanner unusable against real Ruby source.
+_AUTHORIZATION_NON_CREDENTIALS = frozenset(
+    {
+        "nil",
+        "null",
+        "none",
+        "undefined",
+        "empty",
+        "unset",
+        "true",
+        "false",
+        "required",
+        "optional",
+        "missing",
+        "absent",
+        "present",
+        "header",
+        "headers",
+        "type",
+        "types",
+        "code",
+        "error",
+        "params",
+        "param",
+    }
+)
+
+_IDENTIFIER_CHAIN_RE = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+\Z")
+_PLAIN_WORD_RE = re.compile(r"\A[A-Za-z_]+\Z")
+_MASKED_VALUE_RE = re.compile(r"\A[*x\u2022]{6,}\Z")
+_QUOTES = "\"'`"
+
+
+def _authorization_value_is_credential(value: str) -> bool:
+    """Decide whether an `Authorization` value is a credential or ordinary code.
+
+    The header name alone proves nothing. `authorization` is also a Ruby
+    keyword argument, a JSON field name, a column, and an English word, so
+    the decision has to come from the *value*:
+
+    * a known scheme followed by something is always a credential, however
+      many parameters follow it (Digest spreads its credential across
+      `username=`, `realm=`, `nonce=`, and friends);
+    * a Ruby symbol (`:bearer`), a placeholder word (`nil`, `none`), or a
+      dotted identifier (`request.authorization`) is code, not a secret;
+    * a lone opaque token is a credential — that is what a raw API key in a
+      header looks like — but a lone ordinary word is not;
+    * a masked value (`******`) is treated as a credential, because
+      something redacted it already and it should not be un-redacted here.
+    """
+    value = value.strip()
+    if not value:
+        return False
+    if value.startswith(":"):  # Ruby symbol, e.g. `authorization: :bearer`
+        return False
+    tokens = value.split()
+    first = tokens[0].strip(",;:)]}").lower()
+    if first in _AUTHORIZATION_SCHEMES:
+        remainder = value[len(tokens[0]) :].strip()
+        return len(remainder) >= 4
+    if first in _AUTHORIZATION_NON_CREDENTIALS:
+        return False
+    if len(tokens) > 1:
+        # No scheme and more than one word: prose or an expression.
+        return False
+    token = tokens[0].strip(",;)]}")
+    if _MASKED_VALUE_RE.match(token):
+        return True
+    # `authorization: request.headers.authorization` forwards a value; it
+    # does not contain one, however long the chain gets. A bare word is
+    # prose only while it stays word-length — an alphabetic run of 16 or
+    # more characters is credential-shaped, not English.
+    if _IDENTIFIER_CHAIN_RE.match(token):
+        return False
+    if _PLAIN_WORD_RE.match(token) and len(token) < 16:
+        return False
+    return len(token) >= 16
+
+
+def _authorization_spans(text: str) -> list:
+    """Yield `(start, end)` spans covering credential values, never the key.
+
+    Only the value is returned. Keeping the key visible is deliberate: a
+    reviewer needs to see *that* a credential was set and where, and the
+    replacement marker says the rest. It also keeps the redaction inside a
+    quoted string literal instead of swallowing the call around it.
+    """
+    spans = []
+    for match in _AUTHORIZATION_KEY_RE.finditer(text):
+        start = match.end()
+        if start >= len(text) or text[start] == "\n":
+            continue
+        quote = text[start] if text[start] in _QUOTES else ""
+        if quote:
+            closing = text.find(quote, start + 1)
+            newline = text.find("\n", start + 1)
+            if closing == -1 or (newline != -1 and newline < closing):
+                continue
+            value_start, value_end = start + 1, closing
+        else:
+            newline = text.find("\n", start)
+            value_start = start
+            value_end = len(text) if newline == -1 else newline
+        if not _authorization_value_is_credential(text[value_start:value_end]):
+            continue
+        if spans and value_start < spans[-1][1]:
+            continue
+        spans.append((value_start, value_end))
+    return spans
+
+
+class _AuthorizationHeaderPattern:
+    """A `re`-shaped matcher for `Authorization` values in every real shape.
+
+    This exposes exactly the two methods `PROTECTED_PATTERNS` consumers use
+    — `subn` for `scan_and_redact` and `search` for `scan_code_excerpt` —
+    so it drops into that tuple with no change at either call site. It is a
+    class rather than a regex because deciding whether a value is a
+    credential needs more than a pattern can express, and encoding the
+    guesswork into one enormous expression is how the previous version
+    ended up blocking `authorization: nil`.
+
+    The shapes it recognises are the ones code actually writes:
+    `Authorization: Bearer x`, `{"Authorization": "Bearer x"}`,
+    `headers['Authorization'] = 'Bearer x'`, backticked values, and Go's
+    `req.Header.Set("Authorization", "Bearer x")`.
+    """
+
+    def search(self, text):
+        if not isinstance(text, str):
+            return None
+        spans = _authorization_spans(text)
+        if not spans:
+            return None
+        return _SpanMatch(spans[0])
+
+    def subn(self, replacement, text):
+        if not isinstance(text, str):
+            return text, 0
+        spans = _authorization_spans(text)
+        if not spans:
+            return text, 0
+        pieces = []
+        cursor = 0
+        for start, end in spans:
+            pieces.append(text[cursor:start])
+            pieces.append(replacement)
+            cursor = end
+        pieces.append(text[cursor:])
+        return "".join(pieces), len(spans)
+
+
+class _SpanMatch:
+    """The sliver of `re.Match` that `scan_code_excerpt` actually reads."""
+
+    def __init__(self, span):
+        self._span = span
+
+    def span(self):
+        return self._span
+
+    def start(self):
+        return self._span[0]
+
+    def end(self):
+        return self._span[1]
+
+
 PROTECTED_PATTERNS = (
     ("github_token", re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b")),
     # The prefixed-token pattern above only matches the *value* of a live GitHub
@@ -428,30 +623,48 @@ PROTECTED_PATTERNS = (
     # example `GITHUB_TOKEN=***` from a masked secret echo), which carries no
     # `ghp_`-style prefix at all but is exactly as sensitive, so it is caught here
     # under the same "github_token" category rather than left to fall through to
-    # the generic `sensitive_assignment` bucket.
-    ("github_token", re.compile(r"(?i)\bgithub_token\s*[:=]\s*\S+")),
+    # the generic `sensitive_assignment` bucket. The optional leading component
+    # matters as much as the name itself: a secret is nearly always written down
+    # under a qualified name (`MY_GITHUB_TOKEN`, `CI_GITHUB_TOKEN`), and `\b`
+    # does not fire inside an underscored identifier, so an anchor on the bare
+    # name alone never saw the form the secret is usually stored in. The
+    # qualifier is expressed as a lookbehind rather than a repeated prefix
+    # group: `(?:[A-Za-z0-9]+[_-])*` nests `+` inside `*`, which backtracks
+    # catastrophically on long identifier-shaped text and turned a 57-second
+    # test run into a four-minute one.
+    ("github_token", re.compile(r"(?i)(?<![A-Za-z0-9])github[_-]?token\s*[:=]\s*\S+")),
     ("github_pat", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b")),
-    # An auth header value can be a scheme-plus-credential shape (two
-    # whitespace-delimited tokens) or a multi-token credential shape (for
-    # example Digest auth's `username=... realm=... nonce=...`). A pattern
-    # that stopped after the first or second `\S+` would leave the
-    # remaining live credential material sitting right next to the
-    # "[protected value removed]" marker in `scan_and_redact` output — the
-    # exact under-redaction this category exists to prevent. `[ \t]` (never
-    # `\s`) between "authorization" and the colon, and `[^\n]*` for the
-    # value, together guarantee the match is confined to one source line:
-    # it can never start because "authorization" and ":" were merely near
-    # each other across a line break, and it can never extend past the
-    # newline that ends the header's own line, so ordinary prose on a
-    # following line is never swept in and no credential token on the same
-    # line is ever left unredacted.
-    ("authorization_header", re.compile(r"(?i)\bauthorization[ \t]*:[ \t]*\S[^\n]*")),
-    ("private_key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----")),
-    ("aws_access_key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
+    ("authorization_header", _AuthorizationHeaderPattern()),
+    # A `-----BEGIN ... PRIVATE KEY-----` marker is the finding. Requiring a
+    # matching END marker meant a key printed into a log that was truncated,
+    # rotated, or simply still streaming was reported as clean — and "we
+    # never saw the end of it" is not a reason to publish the beginning of a
+    # private key. The END marker is still consumed when it is there, so a
+    # whole block is removed as one unit rather than leaving its body behind.
+    (
+        "private_key",
+        re.compile(
+            r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----"
+            r"(?:[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----)?"
+        ),
+    ),
+    # Every prefix AWS assigns to an access key ID, not just the two most
+    # common ones: a temporary (`ASIA`), role (`AROA`), or managed-policy
+    # (`ANPA`) identifier is exactly as much of a leak as a long-lived
+    # `AKIA`, and the published validator already knew all eight.
+    ("aws_access_key", re.compile(r"\b(?:AKIA|ASIA|ABIA|ACCA|AIDA|AROA|ANPA|ANVA)[0-9A-Z]{16}\b")),
     ("url_userinfo", re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s/@]+:[^\s/@]+@")),
+    # The name may carry qualifying components on either side, which is how
+    # secrets are actually written down: `AWS_SECRET_ACCESS_KEY` contains
+    # `SECRET` with no word boundary anywhere near it, so a `\b`-anchored
+    # name never matched the single most common way to spell this leak. The
+    # leading qualifier is a lookbehind, not a repeated group, so the
+    # pattern stays linear on long identifiers.
     ("sensitive_assignment", re.compile(
-        r"(?i)\b(?:secret|password|passwd|api[_-]?key|access[_-]?token|client[_-]?secret)"
-        r"\s*[:=]\s*\S+"
+        r"(?i)(?<![A-Za-z0-9])"
+        r"(?:secret|password|passwd|api[_-]?key|access[_-]?token|client[_-]?secret)"
+        r"(?:[_-][A-Za-z0-9]+)*"
+        r"[\"'`]?\s*[:=]\s*\S+"
     )),
 )
 
