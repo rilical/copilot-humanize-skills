@@ -1026,6 +1026,129 @@ class ReconciliationFullFieldTests(unittest.TestCase):
         self.assertEqual(len(findings), 2)
 
 
+class ForgedPrivacyReconciliationTests(unittest.TestCase):
+    """Gate finding: reconciliation must also compare deterministic
+    `privacy_state`, `privacy_attestation`, `normalized_locator`, and
+    `scan_codes` for both candidate types. A draft must not be able to
+    replace a raw item's real, deterministic privacy verdict with a
+    forged, internally self-consistent "safe" verdict and have it
+    reconcile cleanly — or, from there, reach a published exhibit.
+    """
+
+    def test_forged_safe_attestation_over_raw_human_blocked_image_is_reported(self):
+        # The raw inventory item is genuinely reviewed and blocked by a real
+        # human attestation.
+        blocked_attestation = attestation("RAWIMG070", state="blocked", authority="human")
+        raw = image("RAWIMG070", privacy_attestation=blocked_attestation)
+        inventory = raw_inventory(raw)
+        prepared = exhibits.prepare_candidates(inventory)
+        self.assertEqual(prepared[0].privacy_state, "blocked")
+
+        # A draft replaces both the privacy state and the attestation object
+        # with a forged, but internally self-consistent, "safe" verdict for
+        # the same inventory_id, and supplies the required alt_text/caption
+        # so nothing else keeps the forgery from being selected.
+        forged_attestation = attestation("RAWIMG070", state="safe", authority="human")
+        forged = dataclasses.replace(
+            prepared[0],
+            privacy_state="safe",
+            privacy_attestation=forged_attestation,
+            alt_text="a forged description",
+            caption="a forged caption",
+        )
+
+        # The forgery is self-consistent, so selection alone -- which has no
+        # access to raw ground truth -- is fooled into publishing it as an
+        # included exhibit image.
+        selection = exhibits.select_exhibits((forged,))
+        self.assertEqual(len(selection.images), 1)
+        self.assertEqual(selection.delivery_status, "complete")
+
+        # Reconciliation against the raw inventory is what must catch it.
+        findings = exhibits.reconcile_inventory(inventory, (forged,))
+        kinds = tuple(finding.kind for finding in findings)
+        self.assertIn("privacy_state_mutated", kinds)
+        self.assertIn("privacy_attestation_mutated", kinds)
+        self.assertEqual(len(findings), 2)
+        for finding in findings:
+            self.assertEqual(finding.inventory_id, "RAWIMG070")
+
+    def test_forged_safe_privacy_state_without_attestation_swap_is_reported(self):
+        # Even leaving the real blocked attestation object in place, simply
+        # flipping `privacy_state` to "safe" must be caught on its own.
+        blocked_attestation = attestation("RAWIMG071", state="blocked", authority="human")
+        raw = image("RAWIMG071", privacy_attestation=blocked_attestation)
+        inventory = raw_inventory(raw)
+        prepared = exhibits.prepare_candidates(inventory)
+        forged = dataclasses.replace(prepared[0], privacy_state="safe")
+        findings = exhibits.reconcile_inventory(inventory, (forged,))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].kind, "privacy_state_mutated")
+        self.assertEqual(findings[0].inventory_id, "RAWIMG071")
+
+    def test_normalized_locator_mutation_on_image_is_reported(self):
+        inventory = raw_inventory(image("RAWIMG072"))
+        prepared = exhibits.prepare_candidates(inventory)
+        tampered = dataclasses.replace(
+            prepared[0], normalized_locator="https://forged.example/asset"
+        )
+        findings = exhibits.reconcile_inventory(inventory, (tampered,))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].kind, "normalized_locator_mutated")
+        self.assertEqual(findings[0].inventory_id, "RAWIMG072")
+
+    def test_scan_codes_mutation_on_image_is_reported(self):
+        inventory = raw_inventory(image("RAWIMG073"))
+        prepared = exhibits.prepare_candidates(inventory)
+        tampered = dataclasses.replace(prepared[0], scan_codes=("protected_value_excluded",))
+        findings = exhibits.reconcile_inventory(inventory, (tampered,))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].kind, "scan_codes_mutated")
+        self.assertEqual(findings[0].inventory_id, "RAWIMG073")
+
+    def test_forged_safe_privacy_state_on_secret_blocked_code_is_reported(self):
+        # The raw code excerpt genuinely contains a high-confidence secret,
+        # so the deterministic scan blocks it.
+        secret_token = "ghp_" + ("c" * 36)
+        tainted = code("RAWCODE070", excerpt='token = "{0}"'.format(secret_token))
+        inventory = raw_inventory(tainted)
+        prepared = exhibits.prepare_candidates(inventory)
+        self.assertEqual(prepared[0].privacy_state, "blocked")
+
+        # A draft forges `privacy_state` to "safe" without ever un-blocking
+        # the underlying secret.
+        forged = dataclasses.replace(prepared[0], privacy_state="safe")
+
+        selection = exhibits.select_exhibits((forged,))
+        self.assertEqual(len(selection.code_excerpts), 1)
+        self.assertEqual(selection.delivery_status, "complete")
+
+        findings = exhibits.reconcile_inventory(inventory, (forged,))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].kind, "privacy_state_mutated")
+        self.assertEqual(findings[0].inventory_id, "RAWCODE070")
+
+    def test_normalized_locator_mutation_on_code_is_reported(self):
+        inventory = raw_inventory(code("RAWCODE071"))
+        prepared = exhibits.prepare_candidates(inventory)
+        tampered = dataclasses.replace(
+            prepared[0], normalized_locator="forged/locator:1-2@forgedsha"
+        )
+        findings = exhibits.reconcile_inventory(inventory, (tampered,))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].kind, "normalized_locator_mutated")
+        self.assertEqual(findings[0].inventory_id, "RAWCODE071")
+
+    def test_scan_codes_mutation_on_code_is_reported(self):
+        inventory = raw_inventory(code("RAWCODE072"))
+        prepared = exhibits.prepare_candidates(inventory)
+        tampered = dataclasses.replace(prepared[0], scan_codes=("protected_value_excluded",))
+        findings = exhibits.reconcile_inventory(inventory, (tampered,))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].kind, "scan_codes_mutated")
+        self.assertEqual(findings[0].inventory_id, "RAWCODE072")
+
+
 class PrivacyBeforeMaterialityTests(unittest.TestCase):
     """Covers the coupled safety minor: privacy must be evaluated before
     nonmateriality, so protected content can never be reported as merely

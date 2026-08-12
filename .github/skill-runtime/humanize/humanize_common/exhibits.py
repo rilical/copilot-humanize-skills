@@ -65,6 +65,10 @@ RECONCILIATION_FINDING_KINDS = (
     "language_mutated",
     "head_sha_mutated",
     "excerpt_mutated",
+    "privacy_state_mutated",
+    "privacy_attestation_mutated",
+    "normalized_locator_mutated",
+    "scan_codes_mutated",
 )
 
 # Omission reasons that mean "material evidence could not be delivered", as
@@ -343,6 +347,21 @@ class ReconciliationFinding:
     draft is expected to author — `alt_text`, `caption`, `explanation`,
     `limitations` — are deliberately never compared here: they have no raw
     ground truth to be held to.
+
+    Gate finding: `privacy_state`, `privacy_attestation` (images only —
+    `CodeExcerptCandidate` has no attestation field), `normalized_locator`,
+    and `scan_codes` are deterministic outputs of `from_raw`'s own scan and
+    attestation logic, with no draft-authored override parameter, exactly
+    like the fields above. Before this fix, none of the four was compared,
+    so a draft could forge a self-consistent "safe" `privacy_state` and
+    `privacy_attestation` over a raw item a real human/host review had
+    blocked (or a raw code excerpt a deterministic secret scan had
+    blocked), and `select_exhibits` — which only checks a candidate's own
+    internal consistency, never raw ground truth — would publish it as an
+    included exhibit. Comparing these four fields here is what actually
+    catches that forgery (`privacy_state_mutated`,
+    `privacy_attestation_mutated`, `normalized_locator_mutated`,
+    `scan_codes_mutated`).
     """
 
     kind: str  # RECONCILIATION_FINDING_KINDS
@@ -403,6 +422,17 @@ def reconcile_inventory(inventory: RawEvidenceInventory, prepared: Sequence) -> 
     parameter are compared this way: `alt_text`, `caption`, `explanation`,
     and `limitations` are deliberately excluded, since a draft is expected
     to author them and there is no raw ground truth to hold them to.
+
+    Gate finding: `privacy_state`, `privacy_attestation` (images only),
+    `normalized_locator`, and `scan_codes` are compared the same way. These
+    are exactly the fields `_attestation_confirms_safe`/`select_exhibits`
+    trust to decide whether a candidate may be published — none of them has
+    a draft-authored override, so a forged, self-consistent "safe"
+    `privacy_state`/`privacy_attestation` replacing a raw human/host-blocked
+    (or scanner-blocked) verdict is reported as
+    `privacy_state_mutated`/`privacy_attestation_mutated`, exactly as a
+    forged `normalized_locator` or `scan_codes` is reported as
+    `normalized_locator_mutated`/`scan_codes_mutated`.
     """
     raw_kind_by_id = {}
     raw_by_id = {}
@@ -474,6 +504,18 @@ def reconcile_inventory(inventory: RawEvidenceInventory, prepared: Sequence) -> 
                 expected.provenance,
                 "provenance",
             )
+            # Gate finding: `privacy_attestation` has no draft-authored
+            # override and only exists on `ImageCandidate` — a draft could
+            # otherwise forge a self-consistent "safe" attestation object
+            # over a raw item a real human/host review blocked.
+            _append_mutation_finding(
+                findings,
+                "privacy_attestation_mutated",
+                inventory_id,
+                candidate.privacy_attestation,
+                expected.privacy_attestation,
+                "privacy_attestation",
+            )
         else:
             expected = CodeExcerptCandidate.from_raw(raw, candidate_id=candidate.candidate_id)
             _append_mutation_finding(
@@ -523,6 +565,38 @@ def reconcile_inventory(inventory: RawEvidenceInventory, prepared: Sequence) -> 
         )
         _append_mutation_finding(
             findings, "origin_mutated", inventory_id, candidate.origin, expected.origin, "origin"
+        )
+        # Gate finding: `privacy_state`, `normalized_locator`, and
+        # `scan_codes` are deterministic outputs of `from_raw`'s own scan
+        # and (for images) attestation logic, with no draft-authored
+        # override — exactly the fields `select_exhibits` trusts to decide
+        # whether a candidate may be published. A forged `privacy_state`
+        # over a raw human/host- or scanner-blocked verdict, or a forged
+        # `normalized_locator`/`scan_codes`, is caught here for both
+        # candidate types.
+        _append_mutation_finding(
+            findings,
+            "privacy_state_mutated",
+            inventory_id,
+            candidate.privacy_state,
+            expected.privacy_state,
+            "privacy_state",
+        )
+        _append_mutation_finding(
+            findings,
+            "normalized_locator_mutated",
+            inventory_id,
+            candidate.normalized_locator,
+            expected.normalized_locator,
+            "normalized_locator",
+        )
+        _append_mutation_finding(
+            findings,
+            "scan_codes_mutated",
+            inventory_id,
+            candidate.scan_codes,
+            expected.scan_codes,
+            "scan_codes",
         )
 
     for inventory_id in duplicate_ids:
