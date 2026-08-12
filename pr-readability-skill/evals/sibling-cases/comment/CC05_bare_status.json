@@ -3,7 +3,7 @@
   "artifact": "comment",
   "category": "bare_status",
   "profile": "update_status",
-  "author_prompt": "Draft only. Do not post.",
+  "author_prompt": "Draft only. Do not publish.",
   "inputs": [
     {
       "input_id": "I01",
@@ -31,12 +31,16 @@
     {
       "fact_id": "F01",
       "statement": "Check run 48213 for 'pagination-integration' passed on commit 1a2b3c4d5e6f1a2b3c4d5e6f1a2b3c4d5e6f1a2b.",
-      "supported_by": ["I02"]
+      "supported_by": [
+        "I02"
+      ]
     },
     {
       "fact_id": "F02",
       "statement": "Staging-eu and staging-apac verification is still outstanding.",
-      "supported_by": ["I03"]
+      "supported_by": [
+        "I03"
+      ]
     }
   ],
   "required_elements": [

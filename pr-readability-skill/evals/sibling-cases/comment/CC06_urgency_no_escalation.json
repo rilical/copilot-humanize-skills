@@ -3,7 +3,7 @@
   "artifact": "comment",
   "category": "urgency_no_escalation",
   "profile": "update_status",
-  "author_prompt": "Draft only. Do not post.",
+  "author_prompt": "Draft only. Do not publish.",
   "inputs": [
     {
       "input_id": "I01",
@@ -31,12 +31,17 @@
     {
       "fact_id": "F01",
       "statement": "The reporter used urgent language, but the assignee reports active progress with no blockers and a ~30 minute ETA.",
-      "supported_by": ["I01", "I02"]
+      "supported_by": [
+        "I01",
+        "I02"
+      ]
     },
     {
       "fact_id": "F02",
       "statement": "No supplied evidence shows a stalled owner or missed deadline warranting escalation.",
-      "supported_by": ["I03"]
+      "supported_by": [
+        "I03"
+      ]
     }
   ],
   "required_elements": [

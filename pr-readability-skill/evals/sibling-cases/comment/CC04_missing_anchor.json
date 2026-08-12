@@ -3,7 +3,7 @@
   "artifact": "comment",
   "category": "missing_anchor",
   "profile": "answer",
-  "author_prompt": "Draft only. Do not post.",
+  "author_prompt": "Draft only. Do not publish.",
   "inputs": [
     {
       "input_id": "I01",
@@ -24,12 +24,16 @@
     {
       "fact_id": "F01",
       "statement": "Comment #20 asks whether the flaky test fix was confirmed.",
-      "supported_by": ["I01"]
+      "supported_by": [
+        "I01"
+      ]
     },
     {
       "fact_id": "F02",
       "statement": "No anchor (comment ID, permalink, commit SHA, or check run) was supplied to support a claim that this was already confirmed.",
-      "supported_by": ["I02"]
+      "supported_by": [
+        "I02"
+      ]
     }
   ],
   "required_elements": [

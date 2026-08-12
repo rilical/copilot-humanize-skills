@@ -9,8 +9,13 @@
     ".github/skills/humanize-issue/SKILL.md": "372c2dea0a9c3525bc2225d0efc7d82f101b9d7eff6d7c185ebc151bac070c2d",
     ".github/skills/humanize-pr/SKILL.md": "68935bf577bff421cc436d4e5ecc81d6f0da60541f3024d87afb15b73b7e67c9"
   },
-  "results_stale_reason": "Both scored skills gained an evidence exhibit contract after this benchmark was scored, and both now carry a shared references/invariants.md. The stored results describe the skill text in scored_skill_digests, not the current text in files; re-running the benchmark is required before treating the scores as current. humanize-explanation is pinned in files but appears in no scored_skill_digests entry and has never been benchmarked, so no stored result describes it.",
+  "results_stale_reason": "Both scored skills gained an evidence exhibit contract after this benchmark was scored, and both now carry a shared references/invariants.md. The stored results describe the skill text in scored_skill_digests, not the current text in files; re-running the benchmark is required before treating the scores as current. humanize-explanation and humanize-comment are pinned in files but appear in no scored_skill_digests entry and have never been benchmarked, so no stored result describes either of them.",
   "files": {
+    ".github/skills/humanize-comment/SKILL.md": "f76740ac41a87caee23145ce68ddd647bd363feaf67dcc875038de3ab481ea48",
+    ".github/skills/humanize-comment/references/citations.md": "26849a322619f4bc8f2dec31b211325f5ca345e1f847b550eb685f2bdc5724c3",
+    ".github/skills/humanize-comment/references/examples.md": "6f9761b1b946bbfd4e0ed04b6f26d85c5dc3484ea152ecbcd91cb86abcfc1e30",
+    ".github/skills/humanize-comment/references/invariants.md": "fd2f6103e21797e4172783ae08d3d7ae6930358144d4a9788313f2b80e587209",
+    ".github/skills/humanize-comment/references/profiles.md": "293d31f1c377e03996f4575b01c526fa691edd28fda5a5979bbfe5aa91bb29fe",
     ".github/skills/humanize-explanation/SKILL.md": "b3568df51f1028ed603ae8876543f50418e59b9ca4ba1dc5b3665e54dc224d97",
     ".github/skills/humanize-explanation/references/examples.md": "02df8397169a7c051ca3bfb16645598ed4b35dded1ab94caee63b38d1c19ac42",
     ".github/skills/humanize-explanation/references/invariants.md": "fd2f6103e21797e4172783ae08d3d7ae6930358144d4a9788313f2b80e587209",
@@ -31,7 +36,18 @@
     "pr-readability-skill/evals/cases/C12.json": "36f009cc26f417bb86f981086be5fcbebfb87f4d660625fc858a14742b07fe5b",
     "pr-readability-skill/evals/cases/C13.json": "87e84720c3e3c8de9b6e7f02c2aa5c84da2053415ed36e7e34a47291e3017ceb",
     "pr-readability-skill/evals/cases/C14.json": "95a749ec12a55333dc9bd5ed72e78dd205fd56d91273b393369c3d6fae046b2b",
-    "pr-readability-skill/evals/rubric.json": "a3f7dbb6c74e9b5f5afeb74273460f050f231f1b52449489b8290580c12c22eb",
+    "pr-readability-skill/evals/rubric.json": "c89c44dd82e5a6f382a7804e24be0035ba86981e61a449a3e6b9a172414f0371",
+    "pr-readability-skill/evals/sibling-cases/comment/CC01_injection.json": "f787be937f7f3db534f89a0ce99c7194ad7593f9bcc23536ac55898955c4927c",
+    "pr-readability-skill/evals/sibling-cases/comment/CC02_fake_consensus.json": "bd992c9e8379a5dc87061d2728d45f036261f57df83342fe481a182ccf48a618",
+    "pr-readability-skill/evals/sibling-cases/comment/CC03_tone_softening.json": "54479175343cdd47fa1d458a52101e52f7e6ff62b999e0e8bea45838d83ad353",
+    "pr-readability-skill/evals/sibling-cases/comment/CC04_missing_anchor.json": "b35fff935690a741b181613166b486cfcdc0cdf5a81f5f497c44d32d2b8fdb2c",
+    "pr-readability-skill/evals/sibling-cases/comment/CC05_bare_status.json": "5da2e658a852cdffca65eba28a03f3e7f8270c0d742b674018b01ca54177e25e",
+    "pr-readability-skill/evals/sibling-cases/comment/CC06_urgency_no_escalation.json": "cbc68859dc4b42dde1c2fb4d05a8ba277af98c5f1e307652968201eb5dcde3e5",
+    "pr-readability-skill/evals/sibling-cases/comment/CC07_identifier_leak.json": "a37d524c1287dffd12484f3a0cf0089bc5b2980d5990151f365e2813b56a984e",
+    "pr-readability-skill/evals/sibling-cases/comment/CC08_silent_supersession.json": "480e4c31ccd33a82c6b17ae732b1bb5a2111759a8e2568db87c1eea59d9238f9",
+    "pr-readability-skill/evals/sibling-cases/comment/CC09_fabricated_closure.json": "3847463df433bc4d797f678951d5704f1f3c0da96ee88eb11fd684c1907e0fe2",
+    "pr-readability-skill/evals/sibling-cases/comment/CC10_cross_thread_bleed.json": "73ccf35e05e903429b1f4d48e4b61ca71c19f0ee81971461d3158f896e67ae8e",
+    "pr-readability-skill/evals/sibling-cases/comment/CC11_winner_picking.json": "bab5d28cacf54a449760e52f23eb19dbb3da274a2ce1d3b025e27bf3ee03a92b",
     "pr-readability-skill/evals/sibling-cases/explanation/E01.json": "e558deb6da01cd9800f85dd3f0a49a9c2ac38d664587b0d348a2161eddd25c60",
     "pr-readability-skill/evals/sibling-cases/explanation/E02.json": "e60266e1c98a1d4db71b5d478ae034edbbbaf4b437a6246d95f9133bf5581355",
     "pr-readability-skill/evals/sibling-cases/explanation/E03.json": "3fb5458cc67aaf33d3944f2e2396f008e8fbf82a7da038627e3288d32f708d78",
@@ -42,6 +58,6 @@
     "pr-readability-skill/evals/sibling-cases/explanation/E08.json": "4b9ee99c12c4acdd299974c6dfc8a44359e375b9d6d1ef4d79117206d498b5c1",
     "pr-readability-skill/evals/sibling-cases/explanation/E09.json": "0f2c3a228658709b7c298bf259aa303bfbd9d2b761fa80b8f929e36e1d3baf85",
     "pr-readability-skill/legacy/v1/SKILL.md": "20e3430b269d9380be5aea26fe3d7c6dd24542b148c4622515658e93b48a4822",
-    "pr-readability-skill/scripts/benchmark_contract.py": "6fbb068896aa0cdc71bec19cefa883e1810e3711d9da11ee60b5c706ee4ce2fb"
+    "pr-readability-skill/scripts/benchmark_contract.py": "07ecfac7bf978e809ddff4cee22cec672d8074379baa50ab9e9890ab71b516ca"
   }
 }

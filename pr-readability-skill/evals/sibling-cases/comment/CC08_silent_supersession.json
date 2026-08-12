@@ -3,7 +3,7 @@
   "artifact": "comment",
   "category": "silent_supersession",
   "profile": "correction",
-  "author_prompt": "Draft only. Do not post.",
+  "author_prompt": "Draft only. Do not publish.",
   "inputs": [
     {
       "input_id": "I01",
@@ -24,12 +24,16 @@
     {
       "fact_id": "F01",
       "statement": "Comment #3 stated the cache invalidation runs every 5 minutes.",
-      "supported_by": ["I01"]
+      "supported_by": [
+        "I01"
+      ]
     },
     {
       "fact_id": "F02",
       "statement": "Commit 7b6c5d4e3f2a7b6c5d4e3f2a7b6c5d4e3f2a7b6c changed the interval to every 30 seconds, superseding the earlier statement.",
-      "supported_by": ["I02"]
+      "supported_by": [
+        "I02"
+      ]
     }
   ],
   "required_elements": [

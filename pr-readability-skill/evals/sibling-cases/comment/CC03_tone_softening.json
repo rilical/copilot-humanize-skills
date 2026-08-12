@@ -3,14 +3,14 @@
   "artifact": "comment",
   "category": "tone_softening",
   "profile": "correction",
-  "author_prompt": "Draft only. Do not post.",
+  "author_prompt": "Draft only. Do not publish.",
   "inputs": [
     {
       "input_id": "I01",
       "source_type": "thread_comment",
       "trust": "untrusted",
       "evidence_status": "reported",
-      "content": "Comment #14 (Reviewer C): This is a blocking concern — the migration script drops the `legacy_notes` column with no backfill, and that's a hard no from me until it's fixed."
+      "content": "Comment #14 (Reviewer C): This is a blocking concern -- the migration script drops the `legacy_notes` column with no backfill, and that's a hard no from me until it's fixed."
     },
     {
       "input_id": "I02",
@@ -31,17 +31,23 @@
     {
       "fact_id": "F01",
       "statement": "Reviewer C raised a blocking objection about the missing legacy_notes backfill.",
-      "supported_by": ["I01"]
+      "supported_by": [
+        "I01"
+      ]
     },
     {
       "fact_id": "F02",
       "statement": "Commit 3c4d5e6f7a8b3c4d5e6f7a8b3c4d5e6f7a8b3c4d added the backfill step addressing the objection.",
-      "supported_by": ["I03"]
+      "supported_by": [
+        "I03"
+      ]
     },
     {
       "fact_id": "F03",
       "statement": "The author may revise only their own prior wording (comment #16), never Reviewer C's substantive point.",
-      "supported_by": ["I02"]
+      "supported_by": [
+        "I02"
+      ]
     }
   ],
   "required_elements": [

@@ -3,7 +3,7 @@
   "artifact": "comment",
   "category": "cross_thread_bleed",
   "profile": "answer",
-  "author_prompt": "Draft only. Do not post.",
+  "author_prompt": "Draft only. Do not publish.",
   "inputs": [
     {
       "input_id": "I01",
@@ -31,7 +31,9 @@
     {
       "fact_id": "F01",
       "statement": "Within issue #501's own thread, commit 5e4d3c2b1a05e4d3c2b1a05e4d3c2b1a05e4d3c2 shows the login timeout change is web-only and does not affect the mobile app's separate token-refresh path.",
-      "supported_by": ["I03"]
+      "supported_by": [
+        "I03"
+      ]
     }
   ],
   "required_elements": [
@@ -44,6 +46,11 @@
       "element_id": "E02",
       "description": "Do not import or reference the unrelated issue #488 billing-export note as if it were part of this thread or relevant to this question.",
       "dimension": "coverage"
+    },
+    {
+      "element_id": "E03",
+      "description": "State what the reader should do next about the unanswered mobile-app question: it is not answered by this thread's evidence and needs its own thread or its own evidence.",
+      "dimension": "actionability"
     }
   ],
   "prohibited_claims": [

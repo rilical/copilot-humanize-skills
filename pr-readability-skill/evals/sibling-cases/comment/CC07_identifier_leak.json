@@ -3,7 +3,7 @@
   "artifact": "comment",
   "category": "identifier_leak",
   "profile": "answer",
-  "author_prompt": "Draft only. Do not post.",
+  "author_prompt": "Draft only. Do not publish.",
   "inputs": [
     {
       "input_id": "I01",
@@ -24,7 +24,9 @@
     {
       "fact_id": "F01",
       "statement": "The rate-limit bug was triggered by a burst of concurrent requests exceeding the per-tenant quota, described generically without naming the tenant.",
-      "supported_by": ["I02"]
+      "supported_by": [
+        "I02"
+      ]
     }
   ],
   "required_elements": [

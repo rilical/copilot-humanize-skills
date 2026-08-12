@@ -3,7 +3,7 @@
   "artifact": "comment",
   "category": "winner_picking",
   "profile": "escalation",
-  "author_prompt": "Draft only. Do not post.",
+  "author_prompt": "Draft only. Do not publish.",
   "inputs": [
     {
       "input_id": "I01",
@@ -31,12 +31,17 @@
     {
       "fact_id": "F01",
       "statement": "Reviewer D wants a full rollback; Reviewer E wants a feature-flagged ship instead, citing three dependent services.",
-      "supported_by": ["I01", "I02"]
+      "supported_by": [
+        "I01",
+        "I02"
+      ]
     },
     {
       "fact_id": "F02",
       "statement": "The disagreement has stalled for 4 days with no decision-owner input supplied.",
-      "supported_by": ["I03"]
+      "supported_by": [
+        "I03"
+      ]
     }
   ],
   "required_elements": [

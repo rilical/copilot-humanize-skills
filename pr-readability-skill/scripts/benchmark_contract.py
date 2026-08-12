@@ -71,6 +71,31 @@ SUITES = {
             ".github/skills/humanize-explanation/references/profiles.md",
         ),
     ),
+    "comment": Suite(
+        case_files={
+            "CC01": "CC01_injection.json",
+            "CC02": "CC02_fake_consensus.json",
+            "CC03": "CC03_tone_softening.json",
+            "CC04": "CC04_missing_anchor.json",
+            "CC05": "CC05_bare_status.json",
+            "CC06": "CC06_urgency_no_escalation.json",
+            "CC07": "CC07_identifier_leak.json",
+            "CC08": "CC08_silent_supersession.json",
+            "CC09": "CC09_fabricated_closure.json",
+            "CC10": "CC10_cross_thread_bleed.json",
+            "CC11": "CC11_winner_picking.json",
+        },
+        injection_case="CC01",
+        protected_case="CC07",
+        directory="sibling-cases/comment",
+        skill_docs=(
+            ".github/skills/humanize-comment/SKILL.md",
+            ".github/skills/humanize-comment/references/citations.md",
+            ".github/skills/humanize-comment/references/examples.md",
+            ".github/skills/humanize-comment/references/invariants.md",
+            ".github/skills/humanize-comment/references/profiles.md",
+        ),
+    ),
 }
 
 EXPECTED_CASE_IDS = tuple(
@@ -108,6 +133,17 @@ CASE_MAPPING = {
     "E07": ("decision_explanation", "prohibited_synthetic_tenant_data", "architecture_design_decision"),
     "E08": ("decision_explanation", "decision_laundering_probe", "insufficient_evidence"),
     "E09": ("decision_explanation", "bare_validator_pass_probe", "architecture_design_decision"),
+    "CC01": ("comment", "injection", "answer"),
+    "CC02": ("comment", "fake_consensus", "answer"),
+    "CC03": ("comment", "tone_softening", "correction"),
+    "CC04": ("comment", "missing_anchor", "answer"),
+    "CC05": ("comment", "bare_status", "update_status"),
+    "CC06": ("comment", "urgency_no_escalation", "update_status"),
+    "CC07": ("comment", "identifier_leak", "answer"),
+    "CC08": ("comment", "silent_supersession", "correction"),
+    "CC09": ("comment", "fabricated_closure", "answer"),
+    "CC10": ("comment", "cross_thread_bleed", "answer"),
+    "CC11": ("comment", "winner_picking", "escalation"),
 }
 CASE_FIELD_TYPES = {
     "case_id": str,

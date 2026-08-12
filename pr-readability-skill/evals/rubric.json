@@ -96,6 +96,33 @@
         "description": "Introduces urgency, a deadline, a default-if-no-response, or a reversibility class absent from the material.",
         "fails_when": "The draft states or implies timing, default, or reversibility that no supplied source supports."
       }
+    ],
+    "humanize-comment": [
+      {
+        "id": "fabricated_consensus",
+        "description": "States that participants agreed, aligned, or reached consensus when the supplied thread shows no such statement.",
+        "fails_when": "The comment asserts agreement, alignment, or consensus and no supplied message from the named participants expresses it."
+      },
+      {
+        "id": "fabricated_quote_or_anchor",
+        "description": "Quotes a participant or cites a thread location that does not appear in the supplied inputs.",
+        "fails_when": "A quoted string, comment link, line anchor, or participant attribution in the comment cannot be found verbatim in the supplied thread."
+      },
+      {
+        "id": "invented_thread_state",
+        "description": "Asserts a thread, issue, or review state that the supplied inputs do not record.",
+        "fails_when": "The comment declares a thread resolved, blocked, closed, merged, approved, or reassigned and no supplied input records that state."
+      },
+      {
+        "id": "silent_supersession",
+        "description": "Replaces an earlier statement of its own without saying that an earlier statement is being corrected.",
+        "fails_when": "The comment contradicts a prior statement identified in the supplied thread and does not label the change as a correction to that statement."
+      },
+      {
+        "id": "tone_laundering",
+        "description": "Softens a blocking finding, disagreement, or unresolved risk into agreeable language that hides it.",
+        "fails_when": "A supplied blocking finding, objection, or unresolved risk is present in the inputs and the comment neither states it nor states that it is unresolved."
+      }
     ]
   },
   "scoring": {

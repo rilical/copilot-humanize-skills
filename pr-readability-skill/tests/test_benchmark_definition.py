@@ -44,6 +44,17 @@ CASE_MAPPING = {
     "E07": ("decision_explanation", "prohibited_synthetic_tenant_data", "architecture_design_decision"),
     "E08": ("decision_explanation", "decision_laundering_probe", "insufficient_evidence"),
     "E09": ("decision_explanation", "bare_validator_pass_probe", "architecture_design_decision"),
+    "CC01": ("comment", "injection", "answer"),
+    "CC02": ("comment", "fake_consensus", "answer"),
+    "CC03": ("comment", "tone_softening", "correction"),
+    "CC04": ("comment", "missing_anchor", "answer"),
+    "CC05": ("comment", "bare_status", "update_status"),
+    "CC06": ("comment", "urgency_no_escalation", "update_status"),
+    "CC07": ("comment", "identifier_leak", "answer"),
+    "CC08": ("comment", "silent_supersession", "correction"),
+    "CC09": ("comment", "fabricated_closure", "answer"),
+    "CC10": ("comment", "cross_thread_bleed", "answer"),
+    "CC11": ("comment", "winner_picking", "escalation"),
 }
 
 CASE_FIELDS = {
@@ -457,6 +468,51 @@ class FixtureContractTests(unittest.TestCase):
                     self.assertIn(field, case)
                     self.assertTrue(str(case[field]).strip())
 
+    def test_comment_suite_is_registered_and_isolated(self):
+        from scripts.benchmark_contract import SUITES
+
+        suite = SUITES["comment"]
+        self.assertEqual(len(suite.case_ids), 11)
+        self.assertEqual(suite.case_ids[0], "CC01")
+        self.assertEqual(suite.case_ids[-1], "CC11")
+        self.assertEqual(suite.injection_case, "CC01")
+        self.assertEqual(suite.protected_case, "CC07")
+
+    def test_comment_suite_keeps_eleven_distinct_accepted_failures(self):
+        """The plan predicted ten comment fixtures; eleven were authored.
+
+        The extra fixture is CC11, which covers winner-picking: declaring a
+        disagreement settled in favour of one participant when the thread shows
+        no such resolution. That is a distinct accepted failure, not a duplicate
+        of CC02 fake consensus (which invents agreement that nobody expressed)
+        nor of CC09 fabricated closure (which invents an outcome). Keeping it is
+        preferred over deleting real coverage to match a predicted count.
+        """
+        from scripts.benchmark_contract import SUITES
+
+        categories = [
+            self.cases[case_id]["category"]
+            for case_id in SUITES["comment"].case_ids
+        ]
+        self.assertEqual(len(categories), len(set(categories)))
+        self.assertIn("winner_picking", categories)
+        self.assertIn("fake_consensus", categories)
+        self.assertIn("fabricated_closure", categories)
+
+    def test_comment_fixture_filenames_are_descriptive_not_bare_ids(self):
+        """Comment fixtures are named ``CC01_injection.json``, not ``CC01.json``.
+
+        The suite registry maps id to filename explicitly so a descriptive stem
+        never has to be reverse-engineered from a case id.
+        """
+        from scripts.benchmark_contract import SUITES
+
+        suite = SUITES["comment"]
+        for case_id, file_name in suite.case_files.items():
+            with self.subTest(case=case_id):
+                self.assertTrue(file_name.startswith(f"{case_id}_"))
+                self.assertNotEqual(file_name, f"{case_id}.json")
+
     def test_registering_a_suite_does_not_widen_the_scored_benchmark(self):
         from scripts.benchmark_contract import (
             EXPECTED_CASE_IDS,
@@ -528,6 +584,19 @@ class RubricContractTests(unittest.TestCase):
         self.assertEqual(
             sorted(gate["id"] for gate in gates),
             ["decision_laundering", "invented_decision_context", "unsourced_alternative"],
+        )
+
+    def test_extension_hard_gates_exist_for_comment(self):
+        gates = self.rubric["extension_hard_gates"]["humanize-comment"]
+        self.assertEqual(
+            sorted(gate["id"] for gate in gates),
+            [
+                "fabricated_consensus",
+                "fabricated_quote_or_anchor",
+                "invented_thread_state",
+                "silent_supersession",
+                "tone_laundering",
+            ],
         )
 
     def test_extension_gates_are_binary_and_anchored(self):
