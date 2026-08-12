@@ -1,0 +1,1 @@
+Search index membership grows across the observed window

@@ -12,6 +12,8 @@ add_runtime_to_syspath()
 from humanize_common import exhibits  # noqa: E402
 from humanize_common import humanize_runtime  # noqa: E402
 
+from tests.fixtures.search_index_rca import build_search_index_rca  # noqa: E402
+
 
 # --- Fixture helpers -------------------------------------------------------
 #
@@ -1190,6 +1192,119 @@ class PrivacyBeforeMaterialityTests(unittest.TestCase):
         selection = exhibits.select_exhibits((safe_image(materiality="nonmaterial"),))
         self.assertEqual(selection.omissions[0].reason, "irrelevant")
         self.assertEqual(selection.delivery_status, "complete")
+
+
+class SearchIndexRcaSelectionTests(unittest.TestCase):
+    """Selection behavior on the worked, sanitized search-index RCA case.
+
+    The case is deliberately awkward: one image is attested safe, one has no
+    attestation at all, one has no resolvable host, and one is a byte-identical
+    resubmission of the first. Every one of those has a single correct outcome.
+    """
+
+    def setUp(self):
+        self.case = build_search_index_rca()
+        self.selection = exhibits.select_exhibits(self.case.candidates)
+        self.omissions = {
+            omission.candidate_id: omission for omission in self.selection.omissions
+        }
+
+    def test_every_candidate_resolves_to_one_inclusion_or_one_omission(self):
+        canonical = exhibits.deduplicate_candidates(self.case.candidates)
+        included = {item.candidate_id for item in self.selection.images}
+        included |= {item.candidate_id for item in self.selection.code_excerpts}
+        accounted = included | set(self.omissions)
+        self.assertEqual(accounted, {item.candidate_id for item in canonical})
+        self.assertEqual(len(included & set(self.omissions)), 0)
+
+    def test_attested_image_is_included_and_unattested_image_is_privacy_blocked(self):
+        included = {item.candidate_id for item in self.selection.images}
+        self.assertIn(self.case.attested_image_id, included)
+        self.assertEqual(
+            self.omissions[self.case.unattested_image_id].reason, "privacy_blocked"
+        )
+
+    def test_image_without_a_resolvable_host_is_omitted_not_guessed(self):
+        omission = self.omissions[self.case.hostless_image_id]
+        self.assertEqual(omission.reason, "unsupported_host_reference")
+        self.assertNotIn("https://", omission.detail)
+
+    def test_exact_resubmission_coalesces_into_the_canonical_image(self):
+        canonical = exhibits.deduplicate_candidates(self.case.candidates)
+        survivors = [
+            item
+            for item in canonical
+            if self.case.duplicate_image_id in item.alias_candidate_ids
+        ]
+        self.assertEqual(len(survivors), 1)
+        self.assertEqual(survivors[0].candidate_id, self.case.attested_image_id)
+        self.assertNotIn(self.case.duplicate_image_id, self.omissions)
+
+    def test_coalescing_unions_claim_coverage_instead_of_dropping_it(self):
+        canonical = exhibits.deduplicate_candidates(self.case.candidates)
+        merged = next(
+            item
+            for item in canonical
+            if item.candidate_id == self.case.attested_image_id
+        )
+        self.assertEqual(set(merged.claim_ids), self.case.duplicate_union_claim_ids)
+
+    def test_both_focused_ruby_excerpts_are_included_for_distinct_claims(self):
+        excerpts = self.selection.code_excerpts
+        self.assertEqual(len(excerpts), 2)
+        self.assertEqual(len({item.locator for item in excerpts}), 2)
+        covered = set()
+        for item in excerpts:
+            covered |= set(item.claim_ids)
+        self.assertGreaterEqual(len(covered), 2)
+
+    def test_legitimate_ruby_secret_assignment_is_reviewed_not_dropped(self):
+        # A Ruby accessor reading a config key is ordinary code, not a leak.
+        # It must stay in the package with a visible review code, never be
+        # silently dropped and never silently pass.
+        flagged = [
+            item for item in self.selection.code_excerpts if item.review_codes
+        ]
+        self.assertEqual(len(flagged), 1)
+        self.assertEqual(flagged[0].review_codes, ("sensitive_assignment_review",))
+        self.assertIn("config.fetch", flagged[0].excerpt)
+
+    def test_delivery_status_reports_the_two_undelivered_images(self):
+        self.assertEqual(self.selection.delivery_status, "degraded")
+        self.assertEqual(
+            {omission.reason for omission in self.selection.omissions},
+            {"privacy_blocked", "unsupported_host_reference"},
+        )
+
+    def test_dropping_one_raw_item_is_caught_by_reconciliation(self):
+        kept = exhibits.prepare_candidates(
+            self.case.inventory,
+            omit_inventory_ids=frozenset({self.case.attested_image_inventory_id}),
+        )
+        findings = exhibits.reconcile_inventory(self.case.inventory, kept)
+        self.assertEqual([item.kind for item in findings], ["missing"])
+        self.assertEqual(
+            findings[0].inventory_id, self.case.attested_image_inventory_id
+        )
+
+    def test_a_plausible_but_unsupplied_locator_is_rejected(self):
+        prepared = list(exhibits.prepare_candidates(self.case.inventory))
+        index = next(
+            position
+            for position, item in enumerate(prepared)
+            if item.locator == self.case.caller_locator
+        )
+        invented = dataclasses.replace(
+            prepared[index],
+            locator=self.case.unsupplied_locator,
+            normalized_locator=exhibits.normalize_locator(
+                "code_excerpt", self.case.unsupplied_locator, head_sha=self.case.head_sha
+            ),
+        )
+        prepared[index] = invented
+        findings = exhibits.reconcile_inventory(self.case.inventory, tuple(prepared))
+        kinds = {item.kind for item in findings}
+        self.assertTrue({"locator_mutated", "normalized_locator_mutated"} <= kinds)
 
 
 if __name__ == "__main__":

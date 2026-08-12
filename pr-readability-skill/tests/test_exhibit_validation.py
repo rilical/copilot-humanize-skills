@@ -6,12 +6,16 @@ import copy
 import json
 import unittest
 
-from tests.fixtures import add_runtime_to_syspath
+from tests.fixtures import REPO_ROOT, add_runtime_to_syspath
 
 add_runtime_to_syspath()
 
 from humanize_common import exhibits  # noqa: E402
 from humanize_common import validation  # noqa: E402
+
+from tests.fixtures.search_index_rca import build_search_index_rca  # noqa: E402
+
+DEMO_DIR = REPO_ROOT / "pr-readability-skill" / "demo" / "evidence-exhibits"
 
 
 # --- Fixture helpers -------------------------------------------------------
@@ -468,6 +472,139 @@ class FindingSafetyTests(unittest.TestCase):
         self.assertIsInstance(findings, tuple)
         self.assertEqual(findings, tuple(sorted(findings, key=lambda item: item.sort_key())))
         self.assertEqual(len({finding for finding in findings}), len(findings))
+
+
+class SearchIndexRcaValidationTests(unittest.TestCase):
+    """End-to-end validation of the worked RCA package against its own inventory."""
+
+    def setUp(self):
+        self.case = build_search_index_rca()
+        self.selection = exhibits.select_exhibits(self.case.candidates)
+        self.package = exhibits.selection_to_dict(self.selection)
+
+    def validate(self, package, **kwargs):
+        return validation.validate_exhibit_context(
+            self.case.inventory,
+            package,
+            self.case.source_ids,
+            self.case.claim_ids,
+            **kwargs
+        )
+
+    def test_the_worked_package_reconciles_against_its_raw_inventory(self):
+        # The one expected finding is the review decision the Ruby accessor
+        # earns. Nothing about this package blocks.
+        findings = self.validate(self.package)
+        self.assertEqual(
+            {finding.category for finding in findings}, {"code_assignment_review"}
+        )
+        self.assertFalse(
+            {finding.category for finding in findings} & validation.BLOCKING_CATEGORIES
+        )
+
+    def test_dropping_a_recorded_omission_blocks_the_package(self):
+        package = copy.deepcopy(self.package)
+        package["omissions"] = [
+            omission
+            for omission in package["omissions"]
+            if omission["candidate_id"] != self.case.hostless_image_id
+        ]
+        findings = self.validate(package)
+        self.assertTrue(findings)
+        self.assertIn(
+            "candidate_coverage", {finding.category for finding in findings}
+        )
+
+    def test_relabeling_the_privacy_omission_blocks_the_package(self):
+        package = copy.deepcopy(self.package)
+        for omission in package["omissions"]:
+            if omission["candidate_id"] == self.case.unattested_image_id:
+                omission["reason"] = "irrelevant"
+        findings = self.validate(package)
+        blocking = {
+            finding.category for finding in findings
+        } & validation.BLOCKING_CATEGORIES
+        self.assertTrue(blocking)
+
+    def test_claiming_complete_delivery_blocks_the_degraded_package(self):
+        package = copy.deepcopy(self.package)
+        package["delivery_status"] = "complete"
+        findings = self.validate(package)
+        self.assertIn("delivery_status", {finding.category for finding in findings})
+
+    def test_an_invented_exhibit_locator_blocks_the_package(self):
+        package = copy.deepcopy(self.package)
+        package["code_excerpts"][0]["locator"] = self.case.unsupplied_locator
+        self.assertTrue(self.validate(package))
+
+    def test_the_rendered_dossier_matches_the_validated_package(self):
+        from humanize_common import rendering
+
+        dossier = rendering.render_dossier(
+            selection=self.selection, **self.case.sections
+        )
+        self.assertEqual(
+            self.validate(self.package, dossier=dossier), self.validate(self.package)
+        )
+
+    def test_the_flagged_ruby_excerpt_is_review_not_blocking(self):
+        flagged = [
+            item for item in self.selection.code_excerpts if item.review_codes
+        ]
+        self.assertEqual(len(flagged), 1)
+        findings = self.validate(self.package)
+        self.assertEqual(
+            {finding.category for finding in findings}, {"code_assignment_review"}
+        )
+        self.assertTrue(
+            {finding.category for finding in findings} <= validation.REVIEW_CATEGORIES
+        )
+
+
+class CheckedInDemoTests(unittest.TestCase):
+    """The checked-in demo must stay identical to what the code produces."""
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+
+        path = DEMO_DIR / "build_demo.py"
+        spec = importlib.util.spec_from_file_location("build_demo", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        cls.expected = module.build()
+
+    def test_checked_in_demo_files_match_the_generator(self):
+        for name, text in self.expected.items():
+            with self.subTest(file=name):
+                self.assertEqual(
+                    (DEMO_DIR / name).read_text(encoding="utf-8"), text
+                )
+
+    def test_demo_context_is_schema_version_two_with_both_collections(self):
+        data = json.loads(self.expected["context.artifact.json"])
+        self.assertEqual(data["schema_version"], 2)
+        self.assertIn("evidence_inventory", data)
+        self.assertIn("evidence_exhibits", data)
+        self.assertEqual(data["evidence_exhibits"]["delivery_status"], "degraded")
+
+    def test_demo_body_stays_concise_and_free_of_exhibit_payload(self):
+        body = self.expected["issue-body.md"]
+        self.assertLess(len(body), 900)
+        self.assertNotIn("```", body)
+        self.assertNotIn("https://", body)
+
+    def test_demo_package_reconciles_against_its_own_inventory(self):
+        case = build_search_index_rca(flagged_excerpt=False)
+        data = json.loads(self.expected["context.artifact.json"])
+        findings = validation.validate_exhibit_context(
+            case.inventory,
+            data["evidence_exhibits"],
+            tuple(item["source_id"] for item in data["sources"]),
+            tuple(item["claim_id"] for item in data["claims"]),
+            dossier=self.expected["dossier.md"],
+        )
+        self.assertEqual(findings, ())
 
 
 if __name__ == "__main__":

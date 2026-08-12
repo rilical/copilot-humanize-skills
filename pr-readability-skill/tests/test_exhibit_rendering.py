@@ -13,6 +13,8 @@ SKILLS_ROOT = REPO_ROOT / ".github" / "skills"
 from humanize_common import exhibits  # noqa: E402
 from humanize_common import rendering  # noqa: E402
 
+from tests.fixtures.search_index_rca import build_search_index_rca  # noqa: E402
+
 
 # --- Fixture helpers -------------------------------------------------------
 
@@ -239,6 +241,59 @@ class OmissionRenderingTests(unittest.TestCase):
         selection = exhibits.select_exhibits((image_candidate(privacy_state="unknown"),))
         dossier = rendering.render_dossier(selection=selection, **sections())
         self.assertIn("degraded", dossier)
+
+
+class SearchIndexRcaRenderingTests(unittest.TestCase):
+    """The worked RCA case must survive rendering with its evidence intact."""
+
+    def setUp(self):
+        self.case = build_search_index_rca()
+        self.selection = exhibits.select_exhibits(self.case.candidates)
+        self.dossier = rendering.render_dossier(
+            selection=self.selection, **self.case.sections
+        )
+
+    def test_aug_11_rca_preserves_datadog_and_focused_ruby_evidence(self):
+        self.assertIn("### Evidence media", self.dossier)
+        self.assertIn("about 56 roots", self.dossier)
+        self.assertIn("roughly 24.8k members", self.dossier)
+        self.assertGreaterEqual(self.dossier.count("```ruby"), 2)
+        self.assertLess(len(self.case.issue_body), 900)
+
+    def test_rca_dossier_keeps_the_four_top_level_sections(self):
+        self.assertEqual(
+            [line for line in self.dossier.splitlines() if line.startswith("## ")],
+            [
+                "## Decision summary",
+                "## Evidence ledger",
+                "## Conflicts and unknowns",
+                "## Review map",
+            ],
+        )
+
+    def test_rca_dossier_states_both_delivery_failures_by_reason(self):
+        self.assertEqual(self.selection.delivery_status, "degraded")
+        self.assertIn("privacy_blocked", self.dossier)
+        self.assertIn("unsupported_host_reference", self.dossier)
+
+    def test_rca_dossier_fabricates_no_locator_caption_or_outcome(self):
+        supplied = {item.locator for item in self.case.raw_images}
+        supplied |= {item.locator for item in self.case.raw_code}
+        for line in self.dossier.splitlines():
+            if "search_index.rb" in line:
+                with self.subTest(line=line):
+                    self.assertTrue(
+                        any(locator in line for locator in supplied), line
+                    )
+        for banned in ("TODO", "screenshot pending", "uploaded", "attached"):
+            with self.subTest(banned=banned):
+                self.assertNotIn(banned, self.dossier.lower())
+
+    def test_rca_body_stays_concise_and_carries_no_exhibit_payload(self):
+        body = self.case.issue_body
+        self.assertLess(len(body), 900)
+        self.assertNotIn("```ruby", body)
+        self.assertNotIn("https://", body)
 
 
 class PublicContractTests(unittest.TestCase):
