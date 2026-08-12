@@ -16,6 +16,7 @@ import math
 import os
 import re
 import stat
+import sys
 import unicodedata
 import urllib.parse
 from typing import Iterable
@@ -39,6 +40,16 @@ REQUIRED_CONTEXT_KEYS = (
     "privacy_review",
 )
 OPTIONAL_CONTEXT_KEYS = {"tests", "risk", "rollout"}
+EVIDENCE_CONTEXT_KEYS = ("evidence_inventory", "evidence_exhibits")
+CONTEXT_SCHEMA_VERSIONS = (1, 2)
+EVIDENCE_INVENTORY_KEYS = {"images", "code_excerpts"}
+EVIDENCE_EXHIBIT_KEYS = {
+    "candidates",
+    "images",
+    "code_excerpts",
+    "omissions",
+    "delivery_status",
+}
 CLAIM_STATUSES = {
     "observed",
     "verified",
@@ -53,6 +64,33 @@ MAX_CONTEXT_DEPTH = 12
 MAX_CONTEXT_LIST_ITEMS = 1000
 MAX_CONTEXT_STRING_CHARS = 100000
 
+EXHIBIT_REVIEW_CATEGORIES = {"exhibit_code_assignment_review"}
+# Every other exhibit finding is a coverage or integrity defect: the package
+# claims to account for its evidence and demonstrably does not. A defect a
+# human has to decide about is not the same as a defect a human has to fix,
+# so only the code assignment match is routed to REVIEW.
+EXHIBIT_BLOCK_CATEGORIES = {
+    "exhibit_package_shape",
+    "exhibit_inventory_reconciliation",
+    "exhibit_candidate_coverage",
+    "exhibit_alias_resolution",
+    "exhibit_duplicate_id",
+    "exhibit_source_reference",
+    "exhibit_claim_reference",
+    "exhibit_exhibit_type",
+    "exhibit_image_reference",
+    "exhibit_image_fields",
+    "exhibit_image_privacy",
+    "exhibit_locator_provenance",
+    "exhibit_code_fields",
+    "exhibit_code_privacy",
+    "exhibit_omission_reason",
+    "exhibit_omission_semantics",
+    "exhibit_delivery_status",
+    "exhibit_dossier_structure",
+}
+UNKNOWN_EXHIBIT_CATEGORY = "exhibit_package_shape"
+
 BLOCK_CATEGORIES = {
     "authorization_header",
     "forbidden_name",
@@ -62,12 +100,13 @@ BLOCK_CATEGORIES = {
     "sensitive_query_parameter",
     "structured_identifier",
     "url_userinfo",
-}
-REVIEW_CATEGORIES = {"high_entropy", "proper_name"}
+} | EXHIBIT_BLOCK_CATEGORIES
+REVIEW_CATEGORIES = {"high_entropy", "proper_name"} | EXHIBIT_REVIEW_CATEGORIES
 ERROR_CATEGORIES = {
     "argument_error",
     "context_limits",
     "context_parser",
+    "context_runtime",
     "context_schema",
     "file_error",
     "policy_error",
@@ -416,6 +455,85 @@ def _context_limit_findings(
     return []
 
 
+def load_exhibit_validation():
+    """Import the humanize runtime's exhibit validator.
+
+    Kept as a module-level function so the failure is a normal exception a
+    caller can turn into an ERROR. A v2 context asserts evidence coverage;
+    if the validator that proves that assertion cannot be loaded, the only
+    honest answer is that nothing was checked.
+    """
+    runtime = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+        ".github",
+        "skill-runtime",
+        "humanize",
+    )
+    if runtime not in sys.path:
+        sys.path.insert(0, runtime)
+    from humanize_common import validation
+
+    return validation
+
+
+def _evidence_shape_is_valid(data: dict) -> bool:
+    """Check only the outer v2 shape; the runtime proves everything deeper."""
+    inventory = data.get("evidence_inventory")
+    package = data.get("evidence_exhibits")
+    if not isinstance(inventory, dict) or set(inventory) != EVIDENCE_INVENTORY_KEYS:
+        return False
+    if any(not isinstance(inventory[key], list) for key in EVIDENCE_INVENTORY_KEYS):
+        return False
+    if not isinstance(package, dict) or set(package) != EVIDENCE_EXHIBIT_KEYS:
+        return False
+    for key in ("candidates", "images", "code_excerpts", "omissions"):
+        if not isinstance(package[key], list):
+            return False
+    return isinstance(package["delivery_status"], str)
+
+
+def _identifiers_are_unique(items: object, key: str) -> bool:
+    if not isinstance(items, list):
+        return False
+    seen = set()
+    for item in items:
+        if not isinstance(item, dict):
+            return False
+        value = item.get(key)
+        if not isinstance(value, str) or not value or value in seen:
+            return False
+        seen.add(value)
+    return True
+
+
+def _exhibit_findings(data: dict) -> list[Finding]:
+    """Reconcile the exhibit package against the raw inventory."""
+    try:
+        validation = load_exhibit_validation()
+    except Exception:
+        return [Finding("context_runtime", "context", 1)]
+
+    try:
+        results = validation.validate_exhibit_context(
+            data["evidence_inventory"],
+            data["evidence_exhibits"],
+            [source["source_id"] for source in data["sources"]],
+            [claim["claim_id"] for claim in data["claims"]],
+        )
+    except Exception:
+        return [Finding("scanner_error", "context", 1)]
+
+    findings: list[Finding] = []
+    for result in results:
+        category = "exhibit_{0}".format(result.category)
+        if category not in EXHIBIT_BLOCK_CATEGORIES | EXHIBIT_REVIEW_CATEGORIES:
+            category = UNKNOWN_EXHIBIT_CATEGORY
+        finding = Finding(category, "context", 1)
+        if finding not in findings:
+            findings.append(finding)
+    return findings
+
+
 def validate_context(data: object, expected_kind: str) -> list[Finding]:
     limits = _context_limit_findings(data)
     if limits:
@@ -428,9 +546,14 @@ def validate_context(data: object, expected_kind: str) -> list[Finding]:
         keys = set(data)
         if any(key not in data for key in REQUIRED_CONTEXT_KEYS):
             invalid = True
-        if keys - set(REQUIRED_CONTEXT_KEYS) - OPTIONAL_CONTEXT_KEYS:
+        if (
+            keys
+            - set(REQUIRED_CONTEXT_KEYS)
+            - OPTIONAL_CONTEXT_KEYS
+            - set(EVIDENCE_CONTEXT_KEYS)
+        ):
             invalid = True
-        if data.get("schema_version") != 1 or isinstance(
+        if data.get("schema_version") not in CONTEXT_SCHEMA_VERSIONS or isinstance(
             data.get("schema_version"), bool
         ):
             invalid = True
@@ -472,7 +595,31 @@ def validate_context(data: object, expected_kind: str) -> list[Finding]:
                     ):
                         invalid = True
 
-    return [Finding("context_schema", "context", 1)] if invalid else []
+        # Version 1 says nothing about screenshots or excerpts, so it may
+        # not carry the collections that would imply a coverage claim.
+        # Version 2 does make that claim, and has to carry the raw
+        # inventory the claim is checked against plus the stable claim and
+        # source identifiers every exhibit points back to.
+        if data.get("schema_version") == 1:
+            if any(key in keys for key in EVIDENCE_CONTEXT_KEYS):
+                invalid = True
+        elif data.get("schema_version") == 2:
+            if any(key not in keys for key in EVIDENCE_CONTEXT_KEYS):
+                invalid = True
+            elif not _evidence_shape_is_valid(data):
+                invalid = True
+            if not _identifiers_are_unique(data.get("claims"), "claim_id"):
+                invalid = True
+            if not _identifiers_are_unique(data.get("sources"), "source_id"):
+                invalid = True
+
+    if invalid:
+        return [Finding("context_schema", "context", 1)]
+
+    if data.get("schema_version") == 2:
+        return _exhibit_findings(data)
+
+    return []
 
 
 class JsonArgumentParser(argparse.ArgumentParser):

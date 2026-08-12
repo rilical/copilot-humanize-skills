@@ -8,7 +8,19 @@ import sys
 import tempfile
 import unittest
 
-from scripts.validate_draft import Policy, load_policy, validate_bytes, validate_context
+from scripts.validate_draft import (
+    EXHIBIT_BLOCK_CATEGORIES,
+    Policy,
+    load_policy,
+    validate_bytes,
+    validate_context,
+)
+
+from tests.fixtures import add_runtime_to_syspath
+
+add_runtime_to_syspath()
+
+from humanize_common import exhibits  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,6 +61,120 @@ def valid_context(kind: str = "issue") -> dict[str, object]:
         "unknowns": [],
         "privacy_review": {"reviewed": True},
     }
+
+
+def v2_inventory_data() -> dict[str, object]:
+    """Raw candidate inventory: one attested image, one unattested, one excerpt."""
+    return {
+        "images": [
+            {
+                "inventory_id": "INV-IMG-1",
+                "origin": "supplied",
+                "reference": "https://github.example/assets/membership-composite",
+                "content_sha256": None,
+                "source_id": "S001",
+                "locator": "https://github.example/assets/membership-composite",
+                "claim_ids": ["C001"],
+                "provenance": "Datadog; supplied query and time window",
+                "privacy_attestation": {
+                    "inventory_id": "INV-IMG-1",
+                    "state": "safe",
+                    "authority": "human",
+                    "reference": "review note in the incident channel",
+                    "reviewed_at": "2026-08-12T00:00:00Z",
+                },
+                "availability": "available",
+                "materiality": "material",
+            },
+            {
+                "inventory_id": "INV-IMG-2",
+                "origin": "supplied",
+                "reference": "https://github.example/assets/console-view",
+                "content_sha256": None,
+                "source_id": "S001",
+                "locator": "https://github.example/assets/console-view",
+                "claim_ids": ["C001"],
+                "provenance": "supplied by the reporter",
+                "privacy_attestation": None,
+                "availability": "available",
+                "materiality": "material",
+            },
+        ],
+        "code_excerpts": [
+            {
+                "inventory_id": "INV-CODE-1",
+                "origin": "acquired",
+                "source_id": "S002",
+                "locator": "example/repository/search_index.rb:20-25",
+                "head_sha": "deadbeef",
+                "language": "ruby",
+                "excerpt": "members.each { |member| root.add(member) }",
+                "claim_ids": ["C001"],
+                "availability": "available",
+                "materiality": "material",
+                "content_sha256": None,
+            }
+        ],
+    }
+
+
+def v2_typed_inventory(data: dict[str, object]):
+    def image(item: dict[str, object]):
+        payload = dict(item)
+        payload["claim_ids"] = tuple(payload["claim_ids"])
+        attestation = payload.get("privacy_attestation")
+        payload["privacy_attestation"] = (
+            exhibits.ImagePrivacyAttestation(**attestation) if attestation else None
+        )
+        return exhibits.RawImageEvidence(**payload)
+
+    def code(item: dict[str, object]):
+        payload = dict(item)
+        payload["claim_ids"] = tuple(payload["claim_ids"])
+        return exhibits.RawCodeEvidence(**payload)
+
+    return exhibits.inventory_from_raw(
+        images=tuple(image(item) for item in data["images"]),
+        code_excerpts=tuple(code(item) for item in data["code_excerpts"]),
+    )
+
+
+def v2_context(kind: str = "issue") -> dict[str, object]:
+    inventory_data = v2_inventory_data()
+    inventory = v2_typed_inventory(inventory_data)
+    candidates = (
+        exhibits.ImageCandidate.from_raw(
+            inventory.images[0],
+            candidate_id="CIMG001",
+            alt_text="Graph of search index membership over the observed window",
+            caption="Observed membership composite",
+        ),
+        exhibits.ImageCandidate.from_raw(
+            inventory.images[1],
+            candidate_id="CIMG002",
+            alt_text="Console view supplied by the reporter",
+            caption="Reported console view",
+        ),
+        exhibits.CodeExcerptCandidate.from_raw(
+            inventory.code_excerpts[0],
+            candidate_id="CCODE001",
+            explanation="The caller adds each root and its members",
+        ),
+    )
+    data = valid_context(kind)
+    data["schema_version"] = 2
+    data["claims"] = [
+        {"claim_id": "C001", "status": "observed", "statement": "Synthetic behavior"}
+    ]
+    data["sources"] = [
+        {"source_id": "S001", "reference": "https://github.example/incident"},
+        {"source_id": "S002", "reference": "https://github.example/repository"},
+    ]
+    data["evidence_inventory"] = inventory_data
+    data["evidence_exhibits"] = json.loads(
+        json.dumps(exhibits.selection_to_dict(exhibits.select_exhibits(candidates)))
+    )
+    return data
 
 
 class ValidatorTestCase(unittest.TestCase):
@@ -495,6 +621,164 @@ class ContextValidationTests(ValidatorTestCase):
                 "privacy_review",
             ],
         )
+
+
+class ContextVersionTwoTests(ValidatorTestCase):
+    """Schema v2 adds an evidence coverage claim that v1 never made.
+
+    A v1 context stays exactly as valid as it was, and stays exactly as
+    silent: it says nothing about screenshots or excerpts, so nothing here
+    may start blocking it. A v2 context is the opposite — it asserts that
+    every candidate the raw inventory produced was either included or
+    typed as omitted, and the validator has to be able to prove that
+    against the raw inventory before any success status is printed.
+    """
+
+    def write_context(self, data: object | str) -> Path:
+        text = data if isinstance(data, str) else json.dumps(data)
+        return write(self.work / "context.json", text)
+
+    def test_v1_context_is_unchanged_and_makes_no_exhibit_claim(self):
+        self.assertEqual(validate_context(valid_context(), "issue"), [])
+
+    def test_v1_context_may_not_carry_evidence_collections(self):
+        for key in ("evidence_inventory", "evidence_exhibits"):
+            with self.subTest(key=key):
+                data = valid_context()
+                data[key] = {}
+                findings = validate_context(data, "issue")
+                self.assertEqual({item.category for item in findings}, {"context_schema"})
+
+    def test_v2_context_with_a_reconciled_package_passes(self):
+        data = v2_context()
+        self.assertEqual(validate_context(data, "issue"), [])
+
+        context = self.write_context(data)
+        result = self.validate(context=context)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.report(result)["status"], "PASS")
+
+    def test_v2_requires_both_evidence_collections(self):
+        for key in ("evidence_inventory", "evidence_exhibits"):
+            with self.subTest(key=key):
+                data = v2_context()
+                del data[key]
+                findings = validate_context(data, "issue")
+                self.assertEqual({item.category for item in findings}, {"context_schema"})
+
+    def test_v2_requires_unique_claim_ids(self):
+        data = v2_context()
+        data["claims"] = [
+            {"claim_id": "C001", "status": "observed", "statement": "Synthetic behavior"},
+            {"claim_id": "C001", "status": "reported", "statement": "Synthetic report"},
+        ]
+        findings = validate_context(data, "issue")
+        self.assertEqual({item.category for item in findings}, {"context_schema"})
+
+    def test_v2_requires_unique_source_ids(self):
+        data = v2_context()
+        data["sources"] = [{"source_id": "S001"}, {"source_id": "S001"}]
+        findings = validate_context(data, "issue")
+        self.assertEqual({item.category for item in findings}, {"context_schema"})
+
+    def test_v2_claims_and_sources_need_identifiers(self):
+        data = v2_context()
+        data["claims"] = [{"status": "observed"}]
+        findings = validate_context(data, "issue")
+        self.assertEqual({item.category for item in findings}, {"context_schema"})
+
+        data = v2_context()
+        data["sources"] = [{"reference": "https://github.example/run"}]
+        findings = validate_context(data, "issue")
+        self.assertEqual({item.category for item in findings}, {"context_schema"})
+
+    def test_silently_dropped_candidate_blocks_the_package(self):
+        data = v2_context()
+        exhibits_data = data["evidence_exhibits"]
+        exhibits_data["omissions"] = [
+            omission
+            for omission in exhibits_data["omissions"]
+            if omission["candidate_id"] != "CIMG002"
+        ]
+        findings = validate_context(data, "issue")
+        categories = {item.category for item in findings}
+        self.assertIn("exhibit_candidate_coverage", categories)
+        self.assertTrue(categories <= EXHIBIT_BLOCK_CATEGORIES, categories)
+
+        context = self.write_context(data)
+        result = self.validate(context=context)
+        self.assertEqual(result.returncode, 1)
+        report = self.report(result)
+        self.assertEqual(report["status"], "BLOCK")
+        self.assertIn("exhibit_candidate_coverage", {item["category"] for item in report["findings"]})
+
+    def test_package_that_contradicts_the_raw_inventory_blocks(self):
+        data = v2_context()
+        data["evidence_exhibits"]["candidates"][0]["locator"] = "https://github.example/other"
+        findings = validate_context(data, "issue")
+        self.assertTrue(findings)
+        self.assertTrue(
+            all(item.category.startswith("exhibit_") for item in findings),
+            [item.category for item in findings],
+        )
+
+        context = self.write_context(data)
+        result = self.validate(context=context)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.report(result)["status"], "BLOCK")
+
+    def test_exhibit_findings_never_echo_supplied_values(self):
+        secret = "4471002"
+        data = v2_context()
+        data["evidence_exhibits"]["images"][0]["reference"] = (
+            "https://github.example/assets/account_id-{0}".format(secret)
+        )
+        context = self.write_context(data)
+        result = self.validate(context=context)
+        self.assertIn(result.returncode, (1, 2))
+        self.assertNotIn(secret, result.stdout)
+        self.assertNotIn(secret, result.stderr)
+
+    def test_malformed_evidence_collections_fail_closed_as_errors(self):
+        for mutation in (
+            lambda data: data.__setitem__("evidence_inventory", []),
+            lambda data: data.__setitem__("evidence_exhibits", "none"),
+            lambda data: data["evidence_exhibits"].__setitem__("unexpected", 1),
+        ):
+            with self.subTest(mutation=mutation):
+                data = v2_context()
+                mutation(data)
+                findings = validate_context(data, "issue")
+                self.assertEqual({item.category for item in findings}, {"context_schema"})
+
+    def test_missing_runtime_fails_closed_rather_than_passing(self):
+        module = sys.modules["scripts.validate_draft"]
+        original = module.load_exhibit_validation
+
+        def unavailable():
+            raise ImportError("runtime unavailable")
+
+        module.load_exhibit_validation = unavailable
+        self.addCleanup(setattr, module, "load_exhibit_validation", original)
+
+        findings = validate_context(v2_context(), "issue")
+        self.assertEqual({item.category for item in findings}, {"context_runtime"})
+
+    def test_schema_documents_the_version_two_evidence_contract(self):
+        schema_path = ROOT / "schemas" / "context.schema.json"
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+        self.assertEqual(schema["properties"]["schema_version"]["enum"], [1, 2])
+        for key in ("evidence_inventory", "evidence_exhibits"):
+            self.assertIn(key, schema["properties"])
+            self.assertIs(schema["properties"][key]["additionalProperties"], False)
+        exhibits_schema = schema["properties"]["evidence_exhibits"]
+        self.assertEqual(
+            sorted(exhibits_schema["required"]),
+            ["candidates", "code_excerpts", "delivery_status", "images", "omissions"],
+        )
+        branches = json.dumps(schema["allOf"])
+        self.assertIn("evidence_inventory", branches)
+        self.assertIn("evidence_exhibits", branches)
 
 
 class PolicyApiTests(ValidatorTestCase):
