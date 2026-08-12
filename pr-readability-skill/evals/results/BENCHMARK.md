@@ -137,7 +137,7 @@ validator on all 14 bodies, and v2 won every safety-critical quality comparison.
 
 ```bash
 cd "pr-readability-skill"
-python3 -m unittest tests.test_benchmark_definition -v   # 17 fixture/rubric/manifest contract tests
+python3 -m unittest tests.test_benchmark_definition -v   # fixture/rubric/manifest contract tests
 python3 -m unittest tests.test_score_benchmark -v        # 16 harness tests (blinding, audit, safety checks)
 ```
 
