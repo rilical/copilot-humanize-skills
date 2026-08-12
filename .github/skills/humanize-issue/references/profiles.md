@@ -62,3 +62,19 @@ Use for a coordinated outcome spanning multiple work items.
 | Chesterton's Fence | Supplied evidence shows current behavior is observed or enforced, the requested change would remove or bypass it, and evidence identifies its legitimate purpose |
 
 Never add screenshot placeholders or an empty conditional heading.
+
+## Evidence exhibits across profiles
+
+Exhibits are rendered into the reviewer dossier, under `### Evidence media` and `### Focused source excerpts` nested inside the Evidence ledger — never into the human body, which stays concise.
+
+| Candidate | Outcome |
+|---|---|
+| Relevant image with an attested-safe privacy state | Include as an exhibit under `### Evidence media` |
+| Relevant image with `unknown` or blocked privacy state | Omit with reason `privacy_blocked` |
+| Image whose locator points at a host the record cannot resolve | Omit with reason `unsupported_host_reference` |
+| Content the record says could not be fetched or fully acquired | Omit with reason `unavailable_content` or `acquisition_limited` |
+| Exact duplicate of an included exhibit | Coalesce, then omit the survivorless copy as `redundant` |
+| Candidate with no bearing on any claim | Omit with reason `irrelevant` |
+| Focused acquired lines carrying the mechanism | Include as an exhibit under `### Focused source excerpts` |
+
+Every relevant candidate is included or omitted with one of those reasons. A candidate that is neither is a silent omission, which is a defect. Bug and incident follow-up profiles carry the highest exhibit burden, because mechanism claims there usually rest on an image or a code path.

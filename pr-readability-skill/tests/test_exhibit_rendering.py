@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import unittest
 
-from tests.fixtures import add_runtime_to_syspath
+from tests.fixtures import REPO_ROOT, add_runtime_to_syspath
 
 add_runtime_to_syspath()
+
+SKILLS_ROOT = REPO_ROOT / ".github" / "skills"
 
 from humanize_common import exhibits  # noqa: E402
 from humanize_common import rendering  # noqa: E402
@@ -237,6 +239,80 @@ class OmissionRenderingTests(unittest.TestCase):
         selection = exhibits.select_exhibits((image_candidate(privacy_state="unknown"),))
         dossier = rendering.render_dossier(selection=selection, **sections())
         self.assertIn("degraded", dossier)
+
+
+class PublicContractTests(unittest.TestCase):
+    """The public skills must state the exhibit contract in reviewer-facing terms."""
+
+    def skill(self, name):
+        return (SKILLS_ROOT / name / "SKILL.md").read_text(encoding="utf-8")
+
+    def profiles(self, name):
+        return (SKILLS_ROOT / name / "references" / "profiles.md").read_text(
+            encoding="utf-8"
+        )
+
+    def surfaces(self):
+        for name in ("humanize-issue", "humanize-pr"):
+            yield name + "/SKILL.md", self.skill(name)
+            yield name + "/references/profiles.md", self.profiles(name)
+
+    def test_dossier_subsection_names_are_published(self):
+        for label, text in self.surfaces():
+            with self.subTest(surface=label):
+                self.assertIn("Evidence media", text)
+                self.assertIn("Focused source excerpts", text)
+
+    def test_omission_reason_vocabulary_is_published(self):
+        for label, text in self.surfaces():
+            with self.subTest(surface=label):
+                self.assertIn("privacy_blocked", text)
+                self.assertIn("unsupported_host_reference", text)
+
+    def test_skills_require_a_raw_candidate_inventory_first(self):
+        for name in ("humanize-issue", "humanize-pr"):
+            with self.subTest(skill=name):
+                text = self.skill(name)
+                self.assertIn("inventory", text.lower())
+                self.assertIn("omitted", text.lower())
+
+    def test_skills_deny_model_visual_judgment_as_authority(self):
+        for name in ("humanize-issue", "humanize-pr"):
+            with self.subTest(skill=name):
+                text = self.skill(name).lower()
+                self.assertIn("attest", text)
+
+    def test_skills_still_require_a_concise_human_body(self):
+        for name in ("humanize-issue", "humanize-pr"):
+            with self.subTest(skill=name):
+                self.assertIn("concise", self.skill(name).lower())
+
+    def test_skills_still_prohibit_attachment_and_publication(self):
+        for name in ("humanize-issue", "humanize-pr"):
+            with self.subTest(skill=name):
+                text = self.skill(name).lower()
+                self.assertIn("never attach", text)
+                self.assertIn("draft only", text)
+
+    def test_project_docs_describe_the_exhibit_context(self):
+        docs = (
+            REPO_ROOT / "README.md",
+            REPO_ROOT / "pr-readability-skill" / "README.md",
+        )
+        for path in docs:
+            with self.subTest(doc=path.name):
+                text = path.read_text(encoding="utf-8")
+                self.assertIn("evidence_inventory", text)
+                self.assertIn("evidence_exhibits", text)
+
+    def test_reference_docs_state_validation_limits(self):
+        text = (REPO_ROOT / "pr-readability-skill" / "README.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("schema_version", text)
+        self.assertIn("claim_id", text)
+        self.assertIn("reconcil", text.lower())
+        self.assertIn("relevance", text.lower())
 
 
 def _scan(text):

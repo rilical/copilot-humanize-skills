@@ -65,3 +65,38 @@ One occurrence was reported. No supporting log or repeat observation was supplie
 **Evidence gaps / assumptions:** Frequency, impact, reproduction, root cause, and affected component are unknown.
 
 **Validation result:** Not run — no validator execution was observed for this illustrative reference.
+
+## Evidence exhibits: three candidates, one included
+
+Supplied inventory: a Datadog composite screenshot attested safe by the reporter, a
+second screenshot on a host the record cannot resolve, and a focused excerpt from the
+indexing path.
+
+**What the body says** (concise — the exhibits are not pasted here):
+
+```markdown
+## Evidence / Context
+
+The composite dashboard capture shows the index-member count flat across the window
+(`observed`). One further capture could not be reached and is recorded as omitted.
+The indexing call site is quoted in the reviewer dossier (`observed`).
+```
+
+**What the dossier renders**, nested inside the Evidence ledger:
+
+```markdown
+### Evidence media
+
+- Datadog composite dashboard — provenance: reporter upload, privacy: attested safe.
+- Omitted: second capture — `unsupported_host_reference`.
+
+### Focused source excerpts
+
+- `app/services/search_index.rb:20-25@deadbeef` — the caller that chains index writes.
+```
+
+**Response metadata**
+
+**Evidence gaps / assumptions:** Delivery status is `degraded`; one material capture
+could not be delivered. No image content was read; the safe attestation came from the
+reporter, not from inspection.

@@ -79,3 +79,38 @@ Evidence gaps / assumptions: Application-test results, rollback behavior, produc
 Head SHA: Not supplied
 
 Validation result: Not run — no validator execution was observed
+
+## Evidence exhibits: focused excerpt, blocked screenshot
+
+Supplied inventory: one before/after UI capture with no privacy attestation, and two
+focused excerpts at the supplied head SHA.
+
+**Body** (concise; exhibits stay in the dossier):
+
+```markdown
+## Risk and reviewer guide
+
+Start with the chained index write in the extraction path. The UI capture supplied
+with this change has no privacy attestation and is recorded as omitted, so review the
+rendered behavior against the excerpts rather than the image.
+```
+
+**Dossier**, nested inside the Evidence ledger:
+
+```markdown
+### Evidence media
+
+- Omitted: before/after capture — `privacy_blocked`.
+
+### Focused source excerpts
+
+- `app/services/search_index.rb:20-25@deadbeef` — the chained write under review.
+- `app/services/search_index.rb:41-44@deadbeef` — the caller that fans it out.
+```
+
+Evidence gaps / assumptions: Delivery status is `degraded`. The capture was not read,
+inspected, or described; only its absence is reported.
+
+Head SHA: Not supplied
+
+Validation result: Not run — no validator execution was observed

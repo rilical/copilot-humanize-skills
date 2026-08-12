@@ -78,3 +78,19 @@ Choose the profile that best matches the supplied diff. Combine profiles only wh
 | Stacked | Position, dependency, review order, or cross-part check boundary |
 
 Omit an empty conditional heading. Put missing or conflicting evidence in response metadata.
+
+## Evidence exhibits across profiles
+
+Exhibits render into the reviewer dossier under `### Evidence media` and `### Focused source excerpts`, both nested inside the Evidence ledger. They never enter the human body, which stays concise.
+
+| Candidate | Outcome |
+|---|---|
+| Relevant image with an attested-safe privacy state | Include as an exhibit under `### Evidence media` |
+| Relevant image with `unknown` or blocked privacy state | Omit with reason `privacy_blocked` |
+| Image whose locator points at a host the record cannot resolve | Omit with reason `unsupported_host_reference` |
+| Content the record says could not be fetched or fully acquired | Omit with reason `unavailable_content` or `acquisition_limited` |
+| Exact duplicate of an included exhibit | Coalesce, then omit the survivorless copy as `redundant` |
+| Candidate with no bearing on any claim | Omit with reason `irrelevant` |
+| Focused acquired lines at the head SHA carrying the mechanism | Include as an exhibit under `### Focused source excerpts` |
+
+Every relevant candidate is included or omitted with one of those reasons; anything else is a silent omission and a defect. UI and security/privacy profiles carry the highest image burden, and migration, generated, and stacked profiles the highest excerpt burden — but no profile authorizes an exhibit the inventory does not contain.

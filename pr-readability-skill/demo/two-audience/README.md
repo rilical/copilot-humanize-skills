@@ -26,3 +26,13 @@ python3 pr-readability-skill/scripts/validate_draft.py --kind issue \
 
 The skill emits both; it never attaches the artifact or claims to have. Attachment
 is a separate, human-approved step.
+
+## Exhibits live on the machine side too
+
+Screenshots and code excerpts follow the same split. The body names the evidence in a
+line; the artifact carries `evidence_inventory` (every raw candidate) and
+`evidence_exhibits` (what was included, plus a typed reason for every omission such as
+`privacy_blocked` or `unsupported_host_reference`). See
+[`../evidence-exhibits/`](../evidence-exhibits/) for a worked example, and note that
+context `schema_version` 2 is required for any document that makes an exhibit
+coverage claim.
