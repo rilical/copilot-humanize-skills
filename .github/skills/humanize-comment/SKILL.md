@@ -104,6 +104,21 @@ The response is these parts, in order:
    feature, the same mechanism `humanize-issue`/`humanize-pr` already use.
    The skill emits the content but never attaches it or claims to.
 
+## Sibling skills
+
+This is one of five humanize skills. Pick by who is reading and what they
+have to do next, not by where the text ends up.
+
+| Instead of this skill, use | When the reader needs |
+| --- | --- |
+| `humanize-issue` | An issue body rewritten so work can be tracked and picked up. Rewriting an issue body is not replying into its thread; hand that to `humanize-issue`. |
+| `humanize-pr` | A pull-request description written from a concrete diff. |
+| `humanize-explanation` | A direction explained so an owner or approver can decide. |
+| `humanize-review` | Multi-source review feedback synthesized into one digest for a PR author. A single reply into a review thread stays here. |
+
+Use this skill when the reader is already in a thread and needs a reply that
+fits what has been said so far.
+
 ## Validator usage
 
 `pr-readability-skill/scripts/validate_draft.py`'s `--kind` flag accepts

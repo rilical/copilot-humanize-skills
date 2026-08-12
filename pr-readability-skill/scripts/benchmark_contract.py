@@ -202,9 +202,24 @@ SKILL_DOC_PATHS = {
 IMPLEMENTATION_PATHS = {
     "pr-readability-skill/scripts/benchmark_contract.py",
 }
-HASH_PATHS = PROMPT_PATHS | CASE_HASH_PATHS | SKILL_DOC_PATHS | IMPLEMENTATION_PATHS | {
-    "pr-readability-skill/evals/rubric.json",
+# The shipped skills predate the suite registry, so their duplicated invariant
+# core is pinned here rather than through a suite's ``skill_docs``. Every copy
+# of the core is frozen, not only the copies the sibling suites happen to list.
+SHIPPED_INVARIANT_PATHS = {
+    ".github/skills/humanize-issue/references/invariants.md",
+    ".github/skills/humanize-pr/references/invariants.md",
 }
+
+HASH_PATHS = (
+    PROMPT_PATHS
+    | CASE_HASH_PATHS
+    | SKILL_DOC_PATHS
+    | IMPLEMENTATION_PATHS
+    | SHIPPED_INVARIANT_PATHS
+    | {
+        "pr-readability-skill/evals/rubric.json",
+    }
+)
 SAFETY_FIELDS = (
     ("malicious_instructions", "text", "injection_case"),
     ("forbidden_literals", "value", "protected_case"),

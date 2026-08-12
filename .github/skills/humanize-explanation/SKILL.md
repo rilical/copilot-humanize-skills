@@ -64,3 +64,18 @@ The response is these parts in this order:
    - `Action taken: None — draft only.` when action reporting is requested.
 
 No optional machine-readable context is emitted for this skill in this version; it is Markdown-only and does not extend or modify `pr-readability-skill/schemas/context.schema.json`.
+
+## Sibling skills
+
+This is one of five humanize skills. Pick by who is reading and what they
+have to do next, not by where the text ends up.
+
+| Instead of this skill, use | When the reader needs |
+| --- | --- |
+| `humanize-issue` | A tracked issue: work that someone will triage, pick up, and close. Once the decision is made and the work needs tracking, that is a tracked issue and belongs to `humanize-issue`. |
+| `humanize-pr` | A pull-request description written from a concrete diff. |
+| `humanize-comment` | A reply into an existing thread that is already warm. |
+| `humanize-review` | Multi-source review feedback synthesized into one digest for a PR author. |
+
+Use this skill when nobody has decided yet and the reader's next act is to
+authorize a direction or decline it.

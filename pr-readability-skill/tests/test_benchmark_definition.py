@@ -824,5 +824,25 @@ class ManifestContractTests(unittest.TestCase):
                 )
 
 
+class InvariantCorePinningTests(unittest.TestCase):
+    """Every duplicated invariant core is frozen, not just the sibling copies."""
+
+    def test_every_invariant_copy_is_pinned_by_hash(self) -> None:
+        skills_root = ROOT.parent / ".github" / "skills"
+        copies = sorted(skills_root.glob("humanize-*/references/invariants.md"))
+        self.assertEqual(len(copies), 5)
+        for copy_path in copies:
+            relative_path = copy_path.relative_to(ROOT.parent).as_posix()
+            with self.subTest(relative_path=relative_path):
+                self.assertIn(relative_path, HASH_PATHS)
+
+    def test_pinning_covers_the_shipped_skills_not_only_the_new_ones(self) -> None:
+        for skill in ("humanize-issue", "humanize-pr"):
+            with self.subTest(skill=skill):
+                self.assertIn(
+                    f".github/skills/{skill}/references/invariants.md",
+                    HASH_PATHS,
+                )
+
 if __name__ == "__main__":
     unittest.main()

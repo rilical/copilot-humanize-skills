@@ -122,6 +122,21 @@ The full shared invariant core is in [references/invariants.md](references/invar
      observed` unless a real exit code and output were supplied.
    - `Action taken: None — draft only. No review was submitted.`
 
+## Sibling skills
+
+This is one of five humanize skills. Pick by who is reading and what they
+have to do next, not by where the text ends up.
+
+| Instead of this skill, use | When the reader needs |
+| --- | --- |
+| `humanize-pr` | A pull-request description written from the diff. Drafting the pull-request description is `humanize-pr`'s job, not this skill's, even though both concern the same pull request. |
+| `humanize-issue` | An issue body rewritten so work can be tracked. |
+| `humanize-explanation` | A direction explained so an owner or approver can decide. |
+| `humanize-comment` | A single reply into one thread, rather than a synthesis across several sources. |
+
+Use this skill when the reader is the pull-request author holding several
+sources of feedback and needing one ordered digest.
+
 ## Validator usage
 
 This skill is Markdown-only v1: it has no dedicated validator invocation.
