@@ -173,6 +173,21 @@ class HardStopTests(unittest.TestCase):
         self.assertIn("verdict", text)
         self.assertIn("derived", text)
 
+    def test_verdict_has_a_rule_for_each_of_its_three_outcomes(self):
+        text = read_skill()
+        for phrase in (
+            "Needs changes before merge",
+            "Ready to merge as-is",
+            "Feedback only",
+        ):
+            self.assertIn(phrase, text)
+        # Every branch must be reachable by a stated, mutually exclusive
+        # condition, not left as an unstated judgment call between the two
+        # non-blocking outcomes.
+        lower = text.lower()
+        self.assertIn("no must-fix item exists", lower)
+        self.assertIn("no supported item of any kind exists", lower)
+
 
 class WorkflowContractTests(unittest.TestCase):
     def test_evidence_state_vocabulary_is_verbatim(self):
@@ -245,6 +260,10 @@ class ExamplesReferenceTests(unittest.TestCase):
     def test_examples_file_exists_and_nonempty(self):
         self.assertTrue(EXAMPLES_PATH.is_file(), f"missing {EXAMPLES_PATH}")
         self.assertGreater(len(EXAMPLES_PATH.read_text(encoding="utf-8").strip()), 0)
+
+    def test_skill_references_examples_file(self):
+        text = read_skill()
+        self.assertIn("references/examples.md", text)
 
 
 class FixtureShapeTests(unittest.TestCase):

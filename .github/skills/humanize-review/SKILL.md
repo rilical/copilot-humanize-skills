@@ -79,7 +79,8 @@ The digest has one fixed shape, in order: `Verdict` → optional
 6. **Match the profile.** Pick from routine, security-sensitive,
    multi-reviewer/conflicting, or bot/CI-only in
    `references/profiles.md` for source-specific handling (redaction,
-   attribution, injection resistance).
+   attribution, injection resistance). Consult `references/examples.md`
+   only for ambiguous cases; it is not the source of the contract.
 7. **Assemble the digest in order:** `Verdict` → optional `## Noted well` →
    `## Must-fix` → `## Consider` → `## Questions`. Omit any section with no
    supported content — an empty section is never rendered, even as a
@@ -89,12 +90,17 @@ The digest has one fixed shape, in order: `Verdict` → optional
 
 ## Output contract
 
-1. **Verdict** — one line, derived from whether any Must-fix items exist:
-   `Needs changes before merge`, `Ready to merge as-is`, or `Feedback only —
-   no merge blocker`, followed by: "This is a draft synthesis of supplied
-   review feedback, not a submitted review; this is not GitHub's own
-   review-decision vocabulary (Comment/Approve/Request changes), and no
-   review action was taken."
+1. **Verdict** — one line, strictly derived by this order of checks, never
+   asserted by judgment:
+   - Any Must-fix item exists → `Needs changes before merge`.
+   - No Must-fix item exists, but at least one Consider, Questions, or
+     `## Noted well` item exists → `Feedback only — no merge blocker`.
+   - No supported item of any kind exists (nothing survived the drafting
+     workflow) → `Ready to merge as-is`.
+   Followed by: "This is a draft synthesis of supplied review feedback,
+   not a submitted review; this is not GitHub's own review-decision
+   vocabulary (Comment/Approve/Request changes), and no review action was
+   taken."
 2. **`## Noted well`** (optional) — only genuinely supplied/evidenced
    positive observations, each attributed to its source.
 3. **`## Must-fix`** — items a reviewer supplied as blocking, each with
