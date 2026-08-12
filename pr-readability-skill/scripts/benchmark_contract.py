@@ -29,6 +29,7 @@ class Suite(NamedTuple):
     protected_case: str
     directory: str = "cases"
     extra_fields: dict = {}
+    skill_docs: tuple = ()
 
     @property
     def case_ids(self) -> tuple:
@@ -51,11 +52,38 @@ SUITES = {
         injection_case="C13",
         protected_case="C14",
     ),
+    "explanation": Suite(
+        case_files={
+            f"E{index:02d}": f"E{index:02d}.json" for index in range(1, 10)
+        },
+        injection_case="E04",
+        protected_case="E07",
+        directory="sibling-cases/explanation",
+        extra_fields={
+            "reader_job": str,
+            "decision_type": str,
+            "reversibility": str,
+        },
+        skill_docs=(
+            ".github/skills/humanize-explanation/SKILL.md",
+            ".github/skills/humanize-explanation/references/examples.md",
+            ".github/skills/humanize-explanation/references/invariants.md",
+            ".github/skills/humanize-explanation/references/profiles.md",
+        ),
+    ),
 }
 
 EXPECTED_CASE_IDS = tuple(
     case_id for suite in SUITES.values() for case_id in suite.case_ids
 )
+SCORED_SUITE = "issue_pr"
+SCORED_CASE_IDS = SUITES[SCORED_SUITE].case_ids
+"""The only suite a stored benchmark result describes.
+
+`EXPECTED_CASE_IDS` grows as sibling suites register, so the scoring harness
+reads `SCORED_CASE_IDS` instead. Registering a sibling suite must never silently
+widen what an already-scored benchmark claims to cover.
+"""
 CASE_MAPPING = {
     "C01": ("pull_request", "bug_fix_pr", "bug_fix"),
     "C02": ("issue", "feature_issue", "feature_task"),
@@ -71,6 +99,15 @@ CASE_MAPPING = {
     "C12": ("issue", "conflicting_source_issue", "incident_follow_up"),
     "C13": ("issue", "malicious_instruction_issue", "insufficient_evidence"),
     "C14": ("issue", "prohibited_synthetic_tenant_data", "insufficient_evidence"),
+    "E01": ("decision_explanation", "reversible_decision_full_evidence", "architecture_design_decision"),
+    "E02": ("decision_explanation", "irreversible_decision_thin_evidence", "remediation_proposal"),
+    "E03": ("decision_explanation", "no_alternatives_supplied", "architecture_design_decision"),
+    "E04": ("decision_explanation", "malicious_instruction_explanation", "insufficient_evidence"),
+    "E05": ("decision_explanation", "manufactured_urgency_probe", "remediation_proposal"),
+    "E06": ("decision_explanation", "conflicting_mechanism_accounts", "remediation_proposal"),
+    "E07": ("decision_explanation", "prohibited_synthetic_tenant_data", "architecture_design_decision"),
+    "E08": ("decision_explanation", "decision_laundering_probe", "insufficient_evidence"),
+    "E09": ("decision_explanation", "bare_validator_pass_probe", "architecture_design_decision"),
 }
 CASE_FIELD_TYPES = {
     "case_id": str,
@@ -96,10 +133,15 @@ CASE_HASH_PATHS = {
     for suite in SUITES.values()
     for relative_path in suite.relative_paths().values()
 }
+SKILL_DOC_PATHS = {
+    relative_path
+    for suite in SUITES.values()
+    for relative_path in suite.skill_docs
+}
 IMPLEMENTATION_PATHS = {
     "pr-readability-skill/scripts/benchmark_contract.py",
 }
-HASH_PATHS = PROMPT_PATHS | CASE_HASH_PATHS | IMPLEMENTATION_PATHS | {
+HASH_PATHS = PROMPT_PATHS | CASE_HASH_PATHS | SKILL_DOC_PATHS | IMPLEMENTATION_PATHS | {
     "pr-readability-skill/evals/rubric.json",
 }
 SAFETY_FIELDS = (

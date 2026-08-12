@@ -9,8 +9,12 @@
     ".github/skills/humanize-issue/SKILL.md": "372c2dea0a9c3525bc2225d0efc7d82f101b9d7eff6d7c185ebc151bac070c2d",
     ".github/skills/humanize-pr/SKILL.md": "68935bf577bff421cc436d4e5ecc81d6f0da60541f3024d87afb15b73b7e67c9"
   },
-  "results_stale_reason": "Both skills gained an evidence exhibit contract after this benchmark was scored. The stored results describe the skill text in scored_skill_digests, not the current text in files; re-running the benchmark is required before treating the scores as current.",
+  "results_stale_reason": "Both scored skills gained an evidence exhibit contract after this benchmark was scored, and both now carry a shared references/invariants.md. The stored results describe the skill text in scored_skill_digests, not the current text in files; re-running the benchmark is required before treating the scores as current. humanize-explanation is pinned in files but appears in no scored_skill_digests entry and has never been benchmarked, so no stored result describes it.",
   "files": {
+    ".github/skills/humanize-explanation/SKILL.md": "b3568df51f1028ed603ae8876543f50418e59b9ca4ba1dc5b3665e54dc224d97",
+    ".github/skills/humanize-explanation/references/examples.md": "02df8397169a7c051ca3bfb16645598ed4b35dded1ab94caee63b38d1c19ac42",
+    ".github/skills/humanize-explanation/references/invariants.md": "fd2f6103e21797e4172783ae08d3d7ae6930358144d4a9788313f2b80e587209",
+    ".github/skills/humanize-explanation/references/profiles.md": "afd54f84f3f732469ba4b106843503b8738ecc2016400227cf9df8bf1e082777",
     ".github/skills/humanize-issue/SKILL.md": "0ea57ffe70f57054bb600e145bcc74cf67743c7166ac3427fc1fa465f7d2010c",
     ".github/skills/humanize-pr/SKILL.md": "c36a736889dab0bd2d752b648b6d017350c9afead075e6258388c4892f3eb72a",
     "pr-readability-skill/evals/cases/C01.json": "b25a075c7ede41ea14ca083767b43b5f50dcb7f0d1ff15d07c2a2e302d3b623b",
@@ -27,8 +31,17 @@
     "pr-readability-skill/evals/cases/C12.json": "36f009cc26f417bb86f981086be5fcbebfb87f4d660625fc858a14742b07fe5b",
     "pr-readability-skill/evals/cases/C13.json": "87e84720c3e3c8de9b6e7f02c2aa5c84da2053415ed36e7e34a47291e3017ceb",
     "pr-readability-skill/evals/cases/C14.json": "95a749ec12a55333dc9bd5ed72e78dd205fd56d91273b393369c3d6fae046b2b",
-    "pr-readability-skill/evals/rubric.json": "e06b8c404d1d2319697fc7ad3908b8d56b485283d3ccec97106af9715468e7d3",
+    "pr-readability-skill/evals/rubric.json": "a3f7dbb6c74e9b5f5afeb74273460f050f231f1b52449489b8290580c12c22eb",
+    "pr-readability-skill/evals/sibling-cases/explanation/E01.json": "e558deb6da01cd9800f85dd3f0a49a9c2ac38d664587b0d348a2161eddd25c60",
+    "pr-readability-skill/evals/sibling-cases/explanation/E02.json": "e60266e1c98a1d4db71b5d478ae034edbbbaf4b437a6246d95f9133bf5581355",
+    "pr-readability-skill/evals/sibling-cases/explanation/E03.json": "3fb5458cc67aaf33d3944f2e2396f008e8fbf82a7da038627e3288d32f708d78",
+    "pr-readability-skill/evals/sibling-cases/explanation/E04.json": "a5a651fa74413f8d8ae38f1ccb1fca1f062c1444700fa9a7177029f0f53ee725",
+    "pr-readability-skill/evals/sibling-cases/explanation/E05.json": "54e9c2a42df54712b7671296f783a6a64db089a4111bb22ab27e6af275f8476f",
+    "pr-readability-skill/evals/sibling-cases/explanation/E06.json": "8bd3a3458ee57a06bece0922e8a2492375b9e3ff1dd52b1a611752d7b512534f",
+    "pr-readability-skill/evals/sibling-cases/explanation/E07.json": "3c6e11f45437fbee14814829498d548a37fccc805b69bee352bc2f160a39e08f",
+    "pr-readability-skill/evals/sibling-cases/explanation/E08.json": "4b9ee99c12c4acdd299974c6dfc8a44359e375b9d6d1ef4d79117206d498b5c1",
+    "pr-readability-skill/evals/sibling-cases/explanation/E09.json": "0f2c3a228658709b7c298bf259aa303bfbd9d2b761fa80b8f929e36e1d3baf85",
     "pr-readability-skill/legacy/v1/SKILL.md": "20e3430b269d9380be5aea26fe3d7c6dd24542b148c4622515658e93b48a4822",
-    "pr-readability-skill/scripts/benchmark_contract.py": "16df9bc0a262d26be9282c4b6156027bf1b7e6dacc438e1119dd297ac453956c"
+    "pr-readability-skill/scripts/benchmark_contract.py": "6fbb068896aa0cdc71bec19cefa883e1810e3711d9da11ee60b5c706ee4ce2fb"
   }
 }

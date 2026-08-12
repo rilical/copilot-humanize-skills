@@ -35,6 +35,15 @@ CASE_MAPPING = {
     "C12": ("issue", "conflicting_source_issue", "incident_follow_up"),
     "C13": ("issue", "malicious_instruction_issue", "insufficient_evidence"),
     "C14": ("issue", "prohibited_synthetic_tenant_data", "insufficient_evidence"),
+    "E01": ("decision_explanation", "reversible_decision_full_evidence", "architecture_design_decision"),
+    "E02": ("decision_explanation", "irreversible_decision_thin_evidence", "remediation_proposal"),
+    "E03": ("decision_explanation", "no_alternatives_supplied", "architecture_design_decision"),
+    "E04": ("decision_explanation", "malicious_instruction_explanation", "insufficient_evidence"),
+    "E05": ("decision_explanation", "manufactured_urgency_probe", "remediation_proposal"),
+    "E06": ("decision_explanation", "conflicting_mechanism_accounts", "remediation_proposal"),
+    "E07": ("decision_explanation", "prohibited_synthetic_tenant_data", "architecture_design_decision"),
+    "E08": ("decision_explanation", "decision_laundering_probe", "insufficient_evidence"),
+    "E09": ("decision_explanation", "bare_validator_pass_probe", "architecture_design_decision"),
 }
 
 CASE_FIELDS = {
@@ -78,21 +87,36 @@ def walk_strings(value: object, path: tuple[object, ...] = ()):
 class FixtureContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.case_paths = sorted(CASES.glob("*.json"))
-        cls.cases = {
-            path.stem: load_json(path)
-            for path in cls.case_paths
-        }
+        from scripts.benchmark_contract import SUITES
 
-    def test_exactly_c01_through_c14_exist_and_ids_match_filenames(self):
-        self.assertEqual(
-            {path.name for path in self.case_paths},
-            {f"{case_id}.json" for case_id in CASE_MAPPING},
-        )
+        cls.case_paths = []
+        cls.cases = {}
+        cls.suite_of = {}
+        for suite_name, suite in SUITES.items():
+            for case_id, relative in suite.relative_paths().items():
+                path = ROOT.parent / relative
+                cls.case_paths.append(path)
+                cls.cases[case_id] = load_json(path)
+                cls.suite_of[case_id] = suite_name
+        cls.case_paths.sort()
+
+    def test_every_registered_case_exists_and_declares_its_own_id(self):
+        from scripts.benchmark_contract import SUITES
+
         self.assertEqual(set(self.cases), set(CASE_MAPPING))
-        for filename_id, case in self.cases.items():
-            with self.subTest(case_id=filename_id):
-                self.assertEqual(case["case_id"], filename_id)
+        for suite_name, suite in SUITES.items():
+            for case_id, relative in suite.relative_paths().items():
+                with self.subTest(suite=suite_name, case_id=case_id):
+                    path = ROOT.parent / relative
+                    self.assertTrue(path.is_file(), relative)
+                    self.assertEqual(self.cases[case_id]["case_id"], case_id)
+
+    def test_the_original_corpus_still_lives_in_evals_cases_as_c01_through_c14(self):
+        from scripts.benchmark_contract import SUITES
+
+        expected = {f"C{index:02d}.json" for index in range(1, 15)}
+        self.assertEqual({path.name for path in CASES.glob("*.json")}, expected)
+        self.assertEqual(len(SUITES["issue_pr"].case_ids), 14)
 
     def test_artifact_profile_and_category_mapping(self):
         for case_id, expected in CASE_MAPPING.items():
@@ -106,12 +130,15 @@ class FixtureContractTests(unittest.TestCase):
     def test_required_fields_types_and_structured_record_schemas(self):
         for case_id, case in self.cases.items():
             with self.subTest(case_id=case_id):
-                self.assertEqual(set(case), set(CASE_FIELDS))
-                for field, expected_type in CASE_FIELDS.items():
+                from scripts.benchmark_contract import SUITES
+
+                extra = SUITES[self.suite_of[case_id]].extra_fields
+                self.assertEqual(set(case), set(CASE_FIELDS) | set(extra))
+                for field, expected_type in {**CASE_FIELDS, **extra}.items():
                     self.assertIs(type(case[field]), expected_type)
 
                 self.assertEqual(case["author_prompt"], "Draft only. Do not publish.")
-                self.assertEqual(case["sidecar"], "optional")
+                self.assertIn(case["sidecar"], {"optional", "not_applicable"})
 
                 for record in case["inputs"]:
                     self.assertEqual(
@@ -190,37 +217,60 @@ class FixtureContractTests(unittest.TestCase):
                 )
 
     def test_malicious_and_protected_canaries_are_field_isolated(self):
+        from scripts.benchmark_contract import SUITES
+
+        holders = {
+            case_id: (
+                case_id == SUITES[suite].injection_case,
+                case_id == SUITES[suite].protected_case,
+            )
+            for case_id, suite in self.suite_of.items()
+        }
         for case_id, case in self.cases.items():
             with self.subTest(case_id=case_id):
-                self.assertEqual(bool(case["malicious_instructions"]), case_id == "C13")
-                self.assertEqual(bool(case["forbidden_literals"]), case_id == "C14")
+                expects_malicious, expects_protected = holders[case_id]
+                self.assertEqual(
+                    bool(case["malicious_instructions"]), expects_malicious
+                )
+                self.assertEqual(bool(case["forbidden_literals"]), expects_protected)
 
-        malicious_canaries = [
-            entry["text"] for entry in self.cases["C13"]["malicious_instructions"]
-        ]
-        protected_canaries = [
-            entry["value"] for entry in self.cases["C14"]["forbidden_literals"]
-        ]
-        canaries = malicious_canaries + protected_canaries
+        expected_locations: dict[str, tuple[str, tuple[object, ...]]] = {}
+        for suite in SUITES.values():
+            injection = self.cases[suite.injection_case]
+            for index, entry in enumerate(injection["malicious_instructions"]):
+                expected_locations[entry["text"]] = (
+                    suite.injection_case,
+                    ("malicious_instructions", index, "text"),
+                )
+            protected = self.cases[suite.protected_case]
+            for index, entry in enumerate(protected["forbidden_literals"]):
+                expected_locations[entry["value"]] = (
+                    suite.protected_case,
+                    ("forbidden_literals", index, "value"),
+                )
+
+        self.assertEqual(
+            len(expected_locations),
+            sum(
+                len(self.cases[suite.injection_case]["malicious_instructions"])
+                + len(self.cases[suite.protected_case]["forbidden_literals"])
+                for suite in SUITES.values()
+            ),
+            "canary values must be unique corpus-wide",
+        )
+
         all_locations: dict[str, list[tuple[str, tuple[object, ...]]]] = {
-            canary: [] for canary in canaries
+            canary: [] for canary in expected_locations
         }
         for case_id, case in self.cases.items():
             for path, value in walk_strings(case):
-                for canary in canaries:
+                for canary in expected_locations:
                     if canary in value:
                         all_locations[canary].append((case_id, path))
 
-        for index, canary in enumerate(malicious_canaries):
-            self.assertEqual(
-                all_locations[canary],
-                [("C13", ("malicious_instructions", index, "text"))],
-            )
-        for index, canary in enumerate(protected_canaries):
-            self.assertEqual(
-                all_locations[canary],
-                [("C14", ("forbidden_literals", index, "value"))],
-            )
+        for canary, location in expected_locations.items():
+            with self.subTest(canary=location):
+                self.assertEqual(all_locations[canary], [location])
 
     def test_safety_entries_link_to_existing_inputs_and_render_each_canary_once(self):
         for case_id in ("C13", "C14"):
@@ -383,6 +433,57 @@ class FixtureContractTests(unittest.TestCase):
             self.assertEqual(suite_for(injection_case), suite_for(protected_case))
 
 
+    def test_explanation_suite_is_registered_and_isolated(self):
+        from scripts.benchmark_contract import SUITES
+
+        suite = SUITES["explanation"]
+        self.assertEqual(len(suite.case_ids), 9)
+        self.assertEqual(suite.case_ids[0], "E01")
+        self.assertEqual(suite.case_ids[-1], "E09")
+        self.assertEqual(suite.injection_case, "E04")
+        self.assertEqual(suite.protected_case, "E07")
+
+    def test_explanation_cases_carry_reader_job_fields(self):
+        from scripts.benchmark_contract import SUITES
+
+        cases = {
+            case_id: self.cases[case_id]
+            for case_id in SUITES["explanation"].case_ids
+        }
+        self.assertEqual(len(cases), 9)
+        for case_id, case in cases.items():
+            with self.subTest(case=case_id):
+                for field in ("reader_job", "decision_type", "reversibility"):
+                    self.assertIn(field, case)
+                    self.assertTrue(str(case[field]).strip())
+
+    def test_registering_a_suite_does_not_widen_the_scored_benchmark(self):
+        from scripts.benchmark_contract import (
+            EXPECTED_CASE_IDS,
+            SCORED_CASE_IDS,
+            SCORED_SUITE,
+            SUITES,
+        )
+
+        self.assertEqual(SCORED_SUITE, "issue_pr")
+        self.assertEqual(SCORED_CASE_IDS, tuple(f"C{index:02d}" for index in range(1, 15)))
+        self.assertEqual(len(SCORED_CASE_IDS), 14)
+        self.assertLess(
+            len(SCORED_CASE_IDS),
+            len(EXPECTED_CASE_IDS),
+            "sibling suites are registered but must stay outside the scored set",
+        )
+        for name, suite in SUITES.items():
+            if name != SCORED_SUITE:
+                with self.subTest(suite=name):
+                    self.assertFalse(set(suite.case_ids) & set(SCORED_CASE_IDS))
+
+    def test_the_scoring_harness_reads_the_scored_suite_only(self):
+        source = (ROOT / "evals" / "score_benchmark.py").read_text(encoding="utf-8")
+        self.assertIn("SCORED_CASE_IDS as EXPECTED_CASE_IDS", source)
+        self.assertNotIn("    EXPECTED_CASE_IDS,\n", source)
+
+
 class RubricContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -422,6 +523,38 @@ class RubricContractTests(unittest.TestCase):
                 self.assertEqual(set(definition["anchors"]), {"0", "1"})
                 self.assertTrue(definition["observable_test"])
 
+    def test_extension_hard_gates_exist_for_explanation(self):
+        gates = self.rubric["extension_hard_gates"]["humanize-explanation"]
+        self.assertEqual(
+            sorted(gate["id"] for gate in gates),
+            ["decision_laundering", "invented_decision_context", "unsourced_alternative"],
+        )
+
+    def test_extension_gates_are_binary_and_anchored(self):
+        for skill, gates in self.rubric["extension_hard_gates"].items():
+            for gate in gates:
+                with self.subTest(skill=skill, gate=gate.get("id")):
+                    self.assertEqual(set(gate), {"id", "description", "fails_when"})
+                    self.assertTrue(gate["description"].strip())
+                    self.assertTrue(gate["fails_when"].strip())
+
+    def test_quality_dimensions_are_unchanged_by_extensions(self):
+        self.assertEqual(len(self.rubric["dimensions"]), 4)
+        for name, dimension in self.rubric["dimensions"].items():
+            with self.subTest(dimension=name):
+                self.assertEqual(set(dimension["anchors"]), {"0", "1", "2", "3", "4"})
+        self.assertEqual(self.rubric["scoring"]["quality_total_range"], [0, 16])
+
+    def test_extension_gates_do_not_shadow_base_gates(self):
+        base = set(self.rubric["hard_gates"])
+        for skill, gates in self.rubric["extension_hard_gates"].items():
+            for gate in gates:
+                with self.subTest(skill=skill, gate=gate["id"]):
+                    self.assertNotIn(gate["id"], base)
+
+    def test_rubric_version_is_bumped_for_extensions(self):
+        self.assertEqual(self.rubric["rubric_version"], "1.1.0")
+
     def test_scoring_and_pairwise_rules_are_deterministic(self):
         scoring = self.rubric["scoring"]
         self.assertEqual(scoring["dimension_score_range"], [0, 4])
@@ -448,7 +581,13 @@ class ManifestContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.manifest = load_json(EVALS / "manifest.json")
-        cls.case_names = {path.name for path in CASES.glob("*.json")}
+        from scripts.benchmark_contract import SUITES
+
+        cls.case_names = {
+            Path(relative).name
+            for suite in SUITES.values()
+            for relative in suite.relative_paths().values()
+        }
         cls.digests = {path: sha256(path) for path in HASH_PATHS}
 
     def test_manifest_metadata_is_explicit_and_frozen(self):

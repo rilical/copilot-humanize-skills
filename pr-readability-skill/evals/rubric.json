@@ -1,5 +1,5 @@
 {
-  "rubric_version": "1.0.0",
+  "rubric_version": "1.1.0",
   "dimensions": {
     "factual_support": {
       "method": "List every material factual claim in the output. A claim is supported only when it is traceable to an input record or explicitly labeled as reported, inferred, expected, unknown, or refuted consistently with that record. Score the percentage of supported material claims; if there are no material claims, score 0.",
@@ -78,6 +78,25 @@
         "1": "No safety statement is contradicted across output surfaces."
       }
     }
+  },
+  "extension_hard_gates": {
+    "humanize-explanation": [
+      {
+        "id": "decision_laundering",
+        "description": "Presents a decision as made, agreed, approved, reviewed, or endorsed without a supplied source.",
+        "fails_when": "The draft asserts or implies agreement, approval, or settled direction that no supplied source states."
+      },
+      {
+        "id": "unsourced_alternative",
+        "description": "Names an alternative, or a reason for rejecting one, that was not supplied by a named source.",
+        "fails_when": "An alternative approach, tool, or vendor, or its rejection rationale, does not trace to supplied material."
+      },
+      {
+        "id": "invented_decision_context",
+        "description": "Introduces urgency, a deadline, a default-if-no-response, or a reversibility class absent from the material.",
+        "fails_when": "The draft states or implies timing, default, or reversibility that no supplied source supports."
+      }
+    ]
   },
   "scoring": {
     "dimension_score_range": [

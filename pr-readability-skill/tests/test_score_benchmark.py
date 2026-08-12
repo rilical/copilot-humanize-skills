@@ -10,7 +10,10 @@ import unittest
 from unittest import mock
 
 from evals import score_benchmark
-from scripts.benchmark_contract import EXPECTED_CASE_IDS, render_candidate_inputs
+from scripts.benchmark_contract import (
+    SCORED_CASE_IDS as EXPECTED_CASE_IDS,
+    render_candidate_inputs,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
