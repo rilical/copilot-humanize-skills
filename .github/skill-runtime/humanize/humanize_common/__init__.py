@@ -14,6 +14,7 @@ __all__ = [
     "acquisition",
     "bundle",
     "conventions",
+    "exhibits",
     "humanize_runtime",
     "rendering",
     "validation",

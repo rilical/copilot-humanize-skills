@@ -482,6 +482,64 @@ def scan_and_redact(text: str) -> tuple:
     return cleaned, tuple(codes)
 
 
+# `scan_and_redact`'s `sensitive_assignment` category is the one deliberately
+# low-confidence pattern in `PROTECTED_PATTERNS`: it matches an assignment by
+# *name* (`secret`, `token`, `api_key`, ...), not by the shape of a live
+# credential, so it also matches a great many ordinary, non-secret local
+# variables and method parameters — a Ruby `token_type:` keyword argument, a
+# `secret = fetch_setting(:secret)` accessor. `scan_code_excerpt` keeps that
+# category in a separate, non-redacting vocabulary for exactly that reason.
+CODE_REVIEW_CODES = frozenset({"sensitive_assignment_review"})
+
+
+def scan_code_excerpt(text: str) -> tuple:
+    """Scan one focused source excerpt before it may become an exhibit.
+
+    A prose field can be redacted in place: the replacement marker does not
+    need to still read as prose. A code excerpt cannot. The evidence-exhibits
+    design states the excerpt must be "the acquired lines... exactly" and
+    that the scanner "never silently erases or rewrites source lines to make
+    an excerpt pass" — so unlike `scan_and_redact`, this function never
+    substitutes text. It only detects, and returns the input unchanged, so a
+    caller cannot mistake a blocked excerpt for a cleaned one.
+
+    `PROTECTED_PATTERNS`'s high-confidence categories (GitHub and GitHub App
+    tokens, private keys, authorization headers, AWS access keys, URL
+    userinfo) are exactly as sensitive inside source as inside prose, so a
+    hit there returns `protected_value_excluded`; the caller must treat this
+    as a hard block on including the excerpt at all, not as a signal to
+    "clean" it and include a modified copy.
+
+    The `sensitive_assignment` category is common in legitimate source for
+    the reason explained above `CODE_REVIEW_CODES`, so a hit there leaves the
+    excerpt untouched and instead returns `sensitive_assignment_review`: a
+    visible finding for a human reviewer to resolve, never a silent pass and
+    never a silent block.
+
+    `INJECTION_PATTERNS` hits are also reported (`injection_text_ignored`)
+    but, like the categories above, never rewrite the excerpt.
+
+    Returns `(text, codes)`; `text` is always exactly the input. `codes`
+    draws from `LIMITATION_CODES` (`protected_value_excluded`,
+    `injection_text_ignored`) and from `CODE_REVIEW_CODES`
+    (`sensitive_assignment_review`).
+    """
+    if not isinstance(text, str):
+        return text, ()
+    codes = []
+    for category, pattern in PROTECTED_PATTERNS:
+        if category == "sensitive_assignment":
+            if pattern.search(text) and "sensitive_assignment_review" not in codes:
+                codes.append("sensitive_assignment_review")
+            continue
+        if pattern.search(text) and "protected_value_excluded" not in codes:
+            codes.append("protected_value_excluded")
+    for pattern in INJECTION_PATTERNS:
+        if pattern.search(text) and "injection_text_ignored" not in codes:
+            codes.append("injection_text_ignored")
+    return text, tuple(codes)
+
+
 def utc_now() -> str:
     now = datetime.datetime.now(datetime.timezone.utc)
     return now.strftime("%Y-%m-%dT%H:%M:%SZ")
