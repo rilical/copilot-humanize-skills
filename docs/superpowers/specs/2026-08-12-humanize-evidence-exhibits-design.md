@@ -339,9 +339,9 @@ caption, or a claim that attachment succeeded.
 ### Privacy and safety
 
 All textual candidate fields, omission details, alt text, captions, explanations,
-limitations, provenance, locators, and code pass the existing pre-persistence scanner.
-A blocked textual field prevents exhibit persistence; the pipeline records a safe
-omission instead.
+limitations, provenance, and locators pass the existing pre-persistence scanner. Code
+passes the code-aware scanner defined below. A blocked textual field prevents exhibit
+persistence; the pipeline records a safe omission instead.
 
 Images require an explicit privacy attestation because v3 has no OCR or vision
 sanitizer. Model visual judgment is not authoritative. The attestation records the

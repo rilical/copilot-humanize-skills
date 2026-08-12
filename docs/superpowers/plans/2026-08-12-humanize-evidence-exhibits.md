@@ -16,7 +16,7 @@
 - Missing host delivery produces a typed omission and degraded package, never a broken reference.
 - No arbitrary universal media count and no mandatory media for nonmaterial claims.
 - Human issue and PR bodies stay concise and standalone.
-- Textual exhibit fields and code pass `humanize_runtime.scan_and_redact` before serialization.
+- Textual exhibit metadata passes `humanize_runtime.scan_and_redact`; code passes the code-aware scanner before serialization.
 - Image inclusion requires a human/host privacy attestation tied to the raw inventory item; model judgment is never sufficient.
 - Code scanning blocks high-confidence secrets but retains lower-confidence Ruby assignment matches with a visible REVIEW finding.
 - Locator and reference validation uses exact raw-inventory membership, not syntax alone.
@@ -50,7 +50,7 @@
 - Create: `pr-readability-skill/tests/test_exhibits.py`
 
 **Interfaces:**
-- Consumes: `humanize_common.humanize_runtime.scan_and_redact(text: str) -> tuple`
+- Consumes: `humanize_common.humanize_runtime.scan_and_redact(text: str) -> tuple` and new `scan_code_excerpt(text: str) -> tuple`
 - Produces: `RawImageEvidence`, `RawCodeEvidence`, `RawEvidenceInventory`, `ImageCandidate`, `CodeExcerptCandidate`, `ImageExhibit`, `CodeExcerptExhibit`, `ExhibitOmission`, `ExhibitSelection`, `inventory_from_raw`, `prepare_candidates`, `normalize_locator`, `deduplicate_candidates`, `select_exhibits`, and `selection_to_dict`
 
 - [ ] **Step 1: Write failing model and selection tests**
