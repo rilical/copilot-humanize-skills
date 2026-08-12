@@ -198,11 +198,50 @@ class SelectionTests(unittest.TestCase):
         selection = exhibits.select_exhibits((safe_image(materiality="nonmaterial"),))
         self.assertEqual(selection.omissions[0].reason, "irrelevant")
 
+    def test_undetermined_materiality_image_is_rejected_not_omitted(self):
+        # `redundant`/`irrelevant` are valid omission reasons only for
+        # `nonmaterial` candidates. `undetermined` is a transitional state:
+        # selection must fail closed with a typed error rather than silently
+        # discarding potentially material evidence under an "irrelevant" label.
+        with self.assertRaises(exhibits.UndeterminedMaterialityError):
+            exhibits.select_exhibits((safe_image(materiality="undetermined"),))
+
+    def test_undetermined_materiality_code_is_rejected_not_omitted(self):
+        with self.assertRaises(exhibits.UndeterminedMaterialityError):
+            exhibits.select_exhibits((safe_code(materiality="undetermined"),))
+
     def test_high_confidence_secret_blocks_code_excerpt(self):
         excerpt = 'token = "ghp_' + ("a" * 36) + '"'
         _, codes = humanize_runtime.scan_code_excerpt(excerpt)
         self.assertIn("protected_value_excluded", codes)
         candidate = safe_code(excerpt=excerpt, privacy_state="blocked", scan_codes=codes)
+        selection = exhibits.select_exhibits((candidate,))
+        self.assertEqual(selection.code_excerpts, ())
+        self.assertEqual(selection.omissions[0].reason, "privacy_blocked")
+
+    def test_authorization_header_credential_is_fully_matched_not_partially(self):
+        # The shared `authorization_header` pattern feeds both
+        # `scan_and_redact` (prose bodies) and `scan_code_excerpt` (code
+        # exhibits). A regex that matches only the auth scheme token and
+        # stops before the credential would let `scan_and_redact` echo the
+        # live credential value right next to the
+        # "[protected value removed]" marker, and would give a code exhibit
+        # a false sense of full coverage from a detector that only looked
+        # for *a* match, not for how much of the credential it covers.
+        scheme = "Bearer"
+        credential = "example-placeholder-credential-" + ("x" * 24)
+        excerpt = 'curl -H "Authorization: {0} {1}" https://api.example.com'.format(
+            scheme, credential
+        )
+
+        _, scan_codes = humanize_runtime.scan_code_excerpt(excerpt)
+        self.assertIn("protected_value_excluded", scan_codes)
+
+        cleaned, redact_codes = humanize_runtime.scan_and_redact(excerpt)
+        self.assertIn("protected_value_excluded", redact_codes)
+        self.assertNotIn(credential, cleaned)
+
+        candidate = safe_code(excerpt=excerpt, privacy_state="blocked", scan_codes=scan_codes)
         selection = exhibits.select_exhibits((candidate,))
         self.assertEqual(selection.code_excerpts, ())
         self.assertEqual(selection.omissions[0].reason, "privacy_blocked")

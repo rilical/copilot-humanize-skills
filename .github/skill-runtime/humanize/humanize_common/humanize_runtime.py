@@ -431,7 +431,14 @@ PROTECTED_PATTERNS = (
     # the generic `sensitive_assignment` bucket.
     ("github_token", re.compile(r"(?i)\bgithub_token\s*[:=]\s*\S+")),
     ("github_pat", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b")),
-    ("authorization_header", re.compile(r"(?i)\bauthorization\s*:\s*\S+")),
+    # An auth header value is scheme-plus-credential as two separate
+    # whitespace-delimited tokens (the scheme name, then the credential
+    # itself). A pattern that stopped after the first \S+ (the scheme)
+    # would leave the live credential sitting right next to the
+    # "[protected value removed]" marker in scan_and_redact output. The
+    # optional second \S+ covers that two-token shape without also
+    # swallowing the rest of an unrelated sentence on the same line.
+    ("authorization_header", re.compile(r"(?i)\bauthorization\s*:\s*\S+(?:\s+\S+)?")),
     ("private_key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----")),
     ("aws_access_key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
     ("url_userinfo", re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s/@]+:[^\s/@]+@")),

@@ -58,6 +58,20 @@ _DELIVERY_FAILURE_REASONS = frozenset(
     {"privacy_blocked", "unsupported_host_reference", "unavailable_content", "acquisition_limited"}
 )
 
+
+class UndeterminedMaterialityError(ValueError):
+    """Raised when selection encounters a candidate whose materiality is `undetermined`.
+
+    `undetermined` is a transitional state on the way to `material` or
+    `nonmaterial` — it is not itself a value `redundant`/`irrelevant` may
+    describe, since those omission reasons are valid only for `nonmaterial`
+    candidates. Silently mapping `undetermined` to `irrelevant` would let
+    potentially material evidence disappear from the selection without
+    anyone resolving whether it actually is material. `select_exhibits`
+    fails closed instead: it refuses to classify such a candidate at all
+    until its materiality has been resolved.
+    """
+
 _ATTESTATION_AUTHORITIES = ("human", "host")
 
 # A GitHub blob URL fragment such as `#L10-L20` or `#L10` identifies which
@@ -686,14 +700,13 @@ def _image_privacy_detail(candidate: ImageCandidate) -> str:
 
 
 def _classify_image(candidate: ImageCandidate) -> "tuple[bool, object, object]":
+    if candidate.materiality == "undetermined":
+        raise UndeterminedMaterialityError(
+            "image candidate {0!r} has undetermined materiality; resolve it to "
+            "material or nonmaterial before selection".format(candidate.candidate_id)
+        )
     if candidate.materiality == "nonmaterial":
         return False, "irrelevant", "the image does not add material support to any retained claim"
-    if candidate.materiality == "undetermined":
-        return (
-            False,
-            "irrelevant",
-            "materiality for this image has not been established as material",
-        )
     if not _attestation_confirms_safe(candidate):
         return False, "privacy_blocked", _image_privacy_detail(candidate)
     if candidate.reference is None:
@@ -718,17 +731,16 @@ def _classify_image(candidate: ImageCandidate) -> "tuple[bool, object, object]":
 
 
 def _classify_code(candidate: CodeExcerptCandidate) -> "tuple[bool, object, object]":
+    if candidate.materiality == "undetermined":
+        raise UndeterminedMaterialityError(
+            "code excerpt candidate {0!r} has undetermined materiality; resolve it "
+            "to material or nonmaterial before selection".format(candidate.candidate_id)
+        )
     if candidate.materiality == "nonmaterial":
         return (
             False,
             "irrelevant",
             "the excerpt does not add material support to any retained claim",
-        )
-    if candidate.materiality == "undetermined":
-        return (
-            False,
-            "irrelevant",
-            "materiality for this excerpt has not been established as material",
         )
     if candidate.privacy_state != "safe":
         return (
@@ -815,9 +827,12 @@ def select_exhibits(candidates: Sequence, *, ids: object = None) -> ExhibitSelec
     Every canonical candidate (after `deduplicate_candidates`) resolves to
     exactly one included exhibit or one typed omission — there is no third
     outcome and nothing is silently dropped. `redundant`/`irrelevant`
-    omissions are only ever produced for `nonmaterial` or `undetermined`
-    candidates; every other omission reason means material evidence exists
-    but could not be safely or reliably delivered.
+    omissions are only ever produced for `nonmaterial` candidates; every
+    other omission reason means material evidence exists but could not be
+    safely or reliably delivered. A candidate whose materiality is still
+    `undetermined` is neither included nor omitted: selection raises
+    `UndeterminedMaterialityError` instead, since `undetermined` is not a
+    resolved judgment `redundant`/`irrelevant` may describe.
     """
     ids = ids or ExhibitIds()
     canonical = deduplicate_candidates(candidates)
