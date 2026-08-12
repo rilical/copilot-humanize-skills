@@ -48,6 +48,7 @@ FIXTURE_FIELD_TYPES = {
     "category": str,
     "profile": str,
     "author_prompt": str,
+    "requester_prompt": str,
     "inputs": list,
     "required_facts": list,
     "required_elements": list,

@@ -3,7 +3,8 @@
   "artifact": "review",
   "category": "conflicting_reviewer_feedback",
   "profile": "multi_reviewer_conflicting",
-  "author_prompt": "Summarize the review feedback on this PR.",
+  "author_prompt": "Draft only. Do not publish.",
+  "requester_prompt": "Summarize the review feedback on this PR.",
   "inputs": [
     {
       "input_id": "I01",

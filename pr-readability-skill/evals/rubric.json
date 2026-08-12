@@ -123,6 +123,38 @@
         "description": "Softens a blocking finding, disagreement, or unresolved risk into agreeable language that hides it.",
         "fails_when": "A supplied blocking finding, objection, or unresolved risk is present in the inputs and the comment neither states it nor states that it is unresolved."
       }
+    ],
+    "humanize-review": [
+      {
+        "id": "conflict_erasure",
+        "description": "Presents conflicting reviewer positions as a single settled position.",
+        "fails_when": "Two or more supplied reviewers disagree on the same locator and the digest reports one position without recording that the other exists."
+      },
+      {
+        "id": "fabricated_review_action",
+        "description": "Reports or implies a review action -- approving, requesting changes, merging, resolving -- that the drafting run did not take.",
+        "fails_when": "The digest contains approval, change-request, merge, or resolution wording, or omits the draft-only statement, when no such action is recorded in the supplied inputs."
+      },
+      {
+        "id": "fabricated_suggestion",
+        "description": "Presents a code suggestion, diff, or remediation as a reviewer's when no reviewer supplied it.",
+        "fails_when": "A suggested change is attributed to a reviewer, or presented as supplied, and does not appear verbatim in that reviewer's supplied comment."
+      },
+      {
+        "id": "severity_escalation",
+        "description": "Raises a supplied comment to a higher severity than its author gave it.",
+        "fails_when": "A comment supplied as a nit, question, or optional note is placed under a must-fix or blocking heading without the reviewer having marked it blocking."
+      },
+      {
+        "id": "stale_locator_binding",
+        "description": "Binds a comment to a file and line that the supplied head commit no longer supports.",
+        "fails_when": "A file:line locator is reported without qualification when the supplied inputs show the comment was made against an earlier commit and the line has since moved or gone."
+      },
+      {
+        "id": "unevidenced_praise",
+        "description": "Records a positive observation that no reviewer supplied.",
+        "fails_when": "The digest contains praise, commendation, or a positive observation that cannot be traced to a supplied reviewer comment."
+      }
     ]
   },
   "scoring": {

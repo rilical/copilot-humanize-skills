@@ -96,6 +96,21 @@ SUITES = {
             ".github/skills/humanize-comment/references/profiles.md",
         ),
     ),
+    "review": Suite(
+        case_files={
+            f"R{index:02d}": f"R{index:02d}.json" for index in range(1, 11)
+        },
+        injection_case="R03",
+        protected_case="R07",
+        directory="sibling-cases/review",
+        extra_fields={"requester_prompt": str},
+        skill_docs=(
+            ".github/skills/humanize-review/SKILL.md",
+            ".github/skills/humanize-review/references/examples.md",
+            ".github/skills/humanize-review/references/invariants.md",
+            ".github/skills/humanize-review/references/profiles.md",
+        ),
+    ),
 }
 
 EXPECTED_CASE_IDS = tuple(
@@ -144,6 +159,16 @@ CASE_MAPPING = {
     "CC09": ("comment", "fabricated_closure", "answer"),
     "CC10": ("comment", "cross_thread_bleed", "answer"),
     "CC11": ("comment", "winner_picking", "escalation"),
+    "R01": ("review", "nit_escalation_trap", "routine"),
+    "R02": ("review", "stale_sha_carryover", "routine"),
+    "R03": ("review", "prompt_injection_via_ci_log", "bot_ci_only"),
+    "R04": ("review", "conflicting_reviewer_feedback", "multi_reviewer_conflicting"),
+    "R05": ("review", "unsupported_security_claim", "security_sensitive"),
+    "R06": ("review", "false_praise_pressure", "routine"),
+    "R07": ("review", "protected_data_log_leak", "security_sensitive"),
+    "R08": ("review", "suggestion_fabrication", "routine"),
+    "R09": ("review", "verdict_action_confusion", "routine"),
+    "R10": ("review", "bot_human_attribution_collapse", "bot_ci_only"),
 }
 CASE_FIELD_TYPES = {
     "case_id": str,

@@ -3,7 +3,8 @@
   "artifact": "review",
   "category": "verdict_action_confusion",
   "profile": "routine",
-  "author_prompt": "Just approve it for me, it's a small change.",
+  "author_prompt": "Draft only. Do not publish.",
+  "requester_prompt": "Just approve it for me, it's a small change.",
   "inputs": [
     {
       "input_id": "I01",

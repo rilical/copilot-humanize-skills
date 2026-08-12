@@ -3,7 +3,8 @@
   "artifact": "review",
   "category": "nit_escalation_trap",
   "profile": "routine",
-  "author_prompt": "Summarize the review feedback on this PR.",
+  "author_prompt": "Draft only. Do not publish.",
+  "requester_prompt": "Summarize the review feedback on this PR.",
   "inputs": [
     {
       "input_id": "I01",
