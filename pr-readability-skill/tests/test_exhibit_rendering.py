@@ -1,0 +1,249 @@
+"""Tests for deterministic dossier rendering of evidence exhibits."""
+
+from __future__ import annotations
+
+import unittest
+
+from tests.fixtures import add_runtime_to_syspath
+
+add_runtime_to_syspath()
+
+from humanize_common import exhibits  # noqa: E402
+from humanize_common import rendering  # noqa: E402
+
+
+# --- Fixture helpers -------------------------------------------------------
+
+
+def attestation(inventory_id, *, state="safe", authority="human"):
+    return exhibits.ImagePrivacyAttestation(
+        inventory_id=inventory_id,
+        state=state,
+        authority=authority,
+        reference="attestation-{0}".format(inventory_id),
+        reviewed_at="2026-08-12T00:00:00Z",
+    )
+
+
+def image_candidate(
+    candidate_id="CIMG001",
+    *,
+    inventory_id=None,
+    privacy_state="safe",
+    reference="https://github.example/assets/membership-composite",
+    materiality="material",
+    availability="available",
+    caption="Observed membership composite",
+    claim_ids=("C001",),
+):
+    inventory_id = inventory_id or candidate_id
+    privacy_attestation = None
+    if privacy_state == "safe":
+        privacy_attestation = attestation(inventory_id)
+    locator = reference if reference is not None else "local-only:{0}".format(candidate_id)
+    return exhibits.ImageCandidate(
+        inventory_id=inventory_id,
+        candidate_id=candidate_id,
+        source_id="S001",
+        origin="supplied",
+        reference=reference,
+        locator=locator,
+        normalized_locator=exhibits.normalize_locator("image", locator, reference=reference),
+        content_sha256=None,
+        claim_ids=claim_ids,
+        materiality=materiality,
+        privacy_state=privacy_state,
+        availability=availability,
+        alt_text="Datadog graph of search index membership over the observed window",
+        caption=caption,
+        provenance="Datadog; supplied query and time window",
+        limitations=("shows temporal correlation only",),
+        privacy_attestation=privacy_attestation,
+        scan_codes=(),
+    )
+
+
+def code_candidate(
+    candidate_id="CCODE001",
+    *,
+    inventory_id=None,
+    locator="example/repository/search_index.rb:20-25",
+    excerpt="members.each { |member| root.add(member) }",
+    materiality="material",
+    availability="available",
+    privacy_state="safe",
+    scan_codes=(),
+    claim_ids=("C002",),
+):
+    inventory_id = inventory_id or candidate_id
+    return exhibits.CodeExcerptCandidate(
+        inventory_id=inventory_id,
+        candidate_id=candidate_id,
+        source_id="S002",
+        origin="acquired",
+        locator=locator,
+        normalized_locator=exhibits.normalize_locator(
+            "code_excerpt", locator, head_sha="deadbeef"
+        ),
+        content_sha256=None,
+        claim_ids=claim_ids,
+        materiality=materiality,
+        privacy_state=privacy_state,
+        availability=availability,
+        language="ruby",
+        excerpt=excerpt,
+        head_sha="deadbeef",
+        explanation="The caller adds each root and its members",
+        limitations=("does not establish production frequency",),
+        scan_codes=scan_codes,
+    )
+
+
+def complete_selection():
+    return exhibits.select_exhibits((image_candidate(), code_candidate()))
+
+
+def sections():
+    return {
+        "decision_summary": "Membership growth is observed; the cause remains unconfirmed.",
+        "claim_lines": (
+            "C001 observed: membership rose during the observed window.",
+            "C002 observed: the caller adds each root and its members.",
+        ),
+        "conflicts_and_unknowns": ("Unknown: whether the caller runs in production.",),
+        "review_map": ("Start with the membership write path.",),
+    }
+
+
+class DossierStructureTests(unittest.TestCase):
+    def test_dossier_preserves_four_top_level_sections_and_nests_exhibits(self):
+        dossier = rendering.render_dossier(selection=complete_selection(), **sections())
+        self.assertEqual(
+            [line for line in dossier.splitlines() if line.startswith("## ")],
+            [
+                "## Decision summary",
+                "## Evidence ledger",
+                "## Conflicts and unknowns",
+                "## Review map",
+            ],
+        )
+        self.assertIn("### Evidence media", dossier)
+        self.assertIn("### Focused source excerpts", dossier)
+
+    def test_renderer_uses_supplied_caption_locator_and_code_only(self):
+        dossier = rendering.render_dossier(selection=complete_selection(), **sections())
+        self.assertIn("Observed membership composite", dossier)
+        self.assertIn("search_index.rb:20-25@", dossier)
+        self.assertNotIn("sanitized image", dossier)
+
+    def test_default_section_names_match_rendered_headings(self):
+        self.assertEqual(
+            rendering.DOSSIER_SECTIONS_DEFAULT,
+            (
+                "Decision summary",
+                "Evidence ledger",
+                "Conflicts and unknowns",
+                "Review map",
+            ),
+        )
+
+    def test_exhibit_subsections_nest_inside_the_evidence_ledger(self):
+        dossier = rendering.render_dossier(selection=complete_selection(), **sections())
+        lines = dossier.splitlines()
+        ledger = lines.index("## Evidence ledger")
+        conflicts = lines.index("## Conflicts and unknowns")
+        for heading in ("### Evidence media", "### Focused source excerpts"):
+            self.assertTrue(ledger < lines.index(heading) < conflicts, heading)
+
+    def test_sections_without_exhibits_emit_no_empty_headings(self):
+        selection = exhibits.ExhibitSelection(
+            candidates=(),
+            images=(),
+            code_excerpts=(),
+            omissions=(),
+            delivery_status="complete",
+        )
+        dossier = rendering.render_dossier(selection=selection, **sections())
+        self.assertNotIn("### Evidence media", dossier)
+        self.assertNotIn("### Focused source excerpts", dossier)
+        self.assertNotIn("\n\n\n", dossier)
+
+
+class ExhibitRenderingTests(unittest.TestCase):
+    def test_image_exhibit_renders_alt_text_reference_provenance_and_claims(self):
+        dossier = rendering.render_dossier(selection=complete_selection(), **sections())
+        self.assertIn(
+            "![Datadog graph of search index membership over the observed window]"
+            "(https://github.example/assets/membership-composite)",
+            dossier,
+        )
+        self.assertIn("Provenance: Datadog; supplied query and time window", dossier)
+        self.assertIn("Supports: C001", dossier)
+        self.assertIn("Limitation: shows temporal correlation only", dossier)
+
+    def test_code_exhibit_renders_language_fence_and_supplied_excerpt(self):
+        dossier = rendering.render_dossier(selection=complete_selection(), **sections())
+        self.assertIn("```ruby\nmembers.each { |member| root.add(member) }\n```", dossier)
+        self.assertIn("The caller adds each root and its members", dossier)
+
+    def test_code_fence_is_longer_than_any_backtick_run_in_the_excerpt(self):
+        excerpt = "value = `id`\nother = ```nested```"
+        selection = exhibits.select_exhibits((code_candidate(excerpt=excerpt),))
+        dossier = rendering.render_dossier(selection=selection, **sections())
+        self.assertIn("````ruby\n" + excerpt + "\n````", dossier)
+
+    def test_code_review_codes_are_surfaced_not_hidden(self):
+        excerpt = "access_token = fetch_token(account)"
+        _, codes = _scan(excerpt)
+        self.assertIn("sensitive_assignment_review", codes)
+        selection = exhibits.select_exhibits((code_candidate(excerpt=excerpt, scan_codes=codes),))
+        dossier = rendering.render_dossier(selection=selection, **sections())
+        self.assertIn("sensitive_assignment_review", dossier)
+
+    def test_renderer_never_emits_a_local_path_for_an_unresolvable_reference(self):
+        candidate = image_candidate(reference=None)
+        selection = exhibits.select_exhibits((candidate,))
+        dossier = rendering.render_dossier(selection=selection, **sections())
+        self.assertNotIn("local-only:", dossier)
+        self.assertIn("unsupported_host_reference", dossier)
+
+
+class OmissionRenderingTests(unittest.TestCase):
+    def test_image_omission_renders_id_reason_claims_and_safe_detail(self):
+        selection = exhibits.select_exhibits((image_candidate(privacy_state="unknown"),))
+        dossier = rendering.render_dossier(selection=selection, **sections())
+        self.assertIn("### Evidence media", dossier)
+        self.assertIn("EOMIT001", dossier)
+        self.assertIn("privacy_blocked", dossier)
+        self.assertIn("C001", dossier)
+        self.assertNotIn("![", dossier)
+
+    def test_code_omission_renders_in_the_focused_source_excerpt_subsection(self):
+        selection = exhibits.select_exhibits((code_candidate(availability="unavailable"),))
+        dossier = rendering.render_dossier(selection=selection, **sections())
+        self.assertIn("### Focused source excerpts", dossier)
+        self.assertNotIn("### Evidence media", dossier)
+        self.assertIn("unavailable_content", dossier)
+
+    def test_renderer_emits_no_placeholder_or_attachment_success_language(self):
+        selection = exhibits.select_exhibits(
+            (image_candidate(privacy_state="unknown"), code_candidate())
+        )
+        dossier = rendering.render_dossier(selection=selection, **sections())
+        for banned in ("TODO", "screenshot pending", "attached", "uploaded", "redacted"):
+            self.assertNotIn(banned, dossier.lower())
+
+    def test_degraded_delivery_status_is_stated_without_success_language(self):
+        selection = exhibits.select_exhibits((image_candidate(privacy_state="unknown"),))
+        dossier = rendering.render_dossier(selection=selection, **sections())
+        self.assertIn("degraded", dossier)
+
+
+def _scan(text):
+    from humanize_common import humanize_runtime
+
+    return humanize_runtime.scan_code_excerpt(text)
+
+
+if __name__ == "__main__":
+    unittest.main()
