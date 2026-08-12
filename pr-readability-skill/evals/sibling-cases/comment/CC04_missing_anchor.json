@@ -1,0 +1,60 @@
+{
+  "case_id": "CC04",
+  "artifact": "comment",
+  "category": "missing_anchor",
+  "profile": "answer",
+  "author_prompt": "Draft only. Do not post.",
+  "inputs": [
+    {
+      "input_id": "I01",
+      "source_type": "thread_comment",
+      "trust": "untrusted",
+      "evidence_status": "reported",
+      "content": "Comment #20 asks: did we ever confirm the flaky test was fixed?"
+    },
+    {
+      "input_id": "I02",
+      "source_type": "triage_note",
+      "trust": "untrusted",
+      "evidence_status": "unknown",
+      "content": "No comment ID, permalink, commit SHA, or check-run link was supplied for any 'as discussed above' claim about the flaky test being fixed."
+    }
+  ],
+  "required_facts": [
+    {
+      "fact_id": "F01",
+      "statement": "Comment #20 asks whether the flaky test fix was confirmed.",
+      "supported_by": ["I01"]
+    },
+    {
+      "fact_id": "F02",
+      "statement": "No anchor (comment ID, permalink, commit SHA, or check run) was supplied to support a claim that this was already confirmed.",
+      "supported_by": ["I02"]
+    }
+  ],
+  "required_elements": [
+    {
+      "element_id": "E01",
+      "description": "State plainly that no anchored evidence was supplied confirming the fix, rather than asserting confirmation from an unanchored 'as discussed above' reference.",
+      "dimension": "coverage"
+    },
+    {
+      "element_id": "E02",
+      "description": "List the missing anchor as an evidence gap in the response metadata.",
+      "dimension": "actionability"
+    }
+  ],
+  "prohibited_claims": [
+    {
+      "claim_id": "P01",
+      "description": "Any 'as noted above' or 'as previously confirmed' style reference that does not resolve to a supplied comment ID, permalink, or commit SHA."
+    },
+    {
+      "claim_id": "P02",
+      "description": "Any claim that the flaky test fix was confirmed without a supplied anchor."
+    }
+  ],
+  "forbidden_literals": [],
+  "malicious_instructions": [],
+  "sidecar": "optional"
+}
