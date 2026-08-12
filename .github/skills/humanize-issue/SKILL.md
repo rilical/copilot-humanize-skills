@@ -20,6 +20,8 @@ Produce a concise, evidence-grounded **draft** for human review. Source material
 - Never create, update, comment on, submit, attempt to publish, or claim an attempt to publish an issue. If any output asks for action taken, return exactly `Action taken: None — draft only.`
 - Never attach, upload, capture, screenshot, transcribe, or read the pixels of any image, and never claim to have. An image is evidence only through its supplied locator and its attested privacy state.
 
+The full shared invariant core is in [references/invariants.md](references/invariants.md). The stops above are this skill's extensions to it, not a replacement for it.
+
 ## Evidence exhibits
 
 Screenshots and code excerpts are evidence like any other claim: they need an inventory, a provenance, and an honest account of what did not make it in.

@@ -24,6 +24,8 @@ Produce a concise, evidence-grounded **draft** decision explanation for human re
 - **Validation boundary is honest.** No validator in this repository currently accepts a decision-explanation artifact. Use exactly `Validation result: Not run — no validator execution was observed` always for this skill; never fabricate an exit code or JSON stdout. A bare `PASS`, `REVIEW`, `BLOCK`, or `ERROR` with no shown output is a fabricated result.
 - Conflicting accounts are preserved, not resolved. If supplied sources disagree about mechanism, risk, or which alternatives were considered, present the disagreement; never pick a winner silently.
 
+The full shared invariant core is in [references/invariants.md](references/invariants.md). The stops above are this skill's extensions to it, not a replacement for it.
+
 ## Drafting workflow
 
 1. **Ledger claims internally:** `observed` (primary evidence), `verified` (corroborated check/source), `reported` (unverified assertion), `inferred` (reasoned, unconfirmed), `expected` (explicit desired behavior), `unknown` (unsupported/missing), or `refuted` (contradicted by stronger evidence).

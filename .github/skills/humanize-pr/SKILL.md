@@ -18,6 +18,8 @@ Produce a concise, evidence-grounded **draft** for human review. Bind claims to 
 - Never publish, submit, update, comment on, or claim an attempt to publish a PR. If action reporting is requested, return `Action taken: None — draft only.`
 - Never attach, upload, capture, screenshot, or read the pixels of any image, and never claim to have. An image is evidence only through its supplied locator and its attested privacy state.
 
+The full shared invariant core is in [references/invariants.md](references/invariants.md). The stops above are this skill's extensions to it, not a replacement for it.
+
 ## Evidence exhibits
 
 Screenshots and code excerpts follow the same evidence discipline as every other claim.

@@ -52,6 +52,8 @@ The digest has one fixed shape, in order: `Verdict` → optional
 - The verdict is derived from the (non-)empty Must-fix list; it is never
   asserted independently of what was actually found.
 
+The full shared invariant core is in [references/invariants.md](references/invariants.md). The stops above are this skill's extensions to it, not a replacement for it.
+
 ## Drafting workflow
 
 1. **Collect supplied review sources.** List every reviewer, bot, or CI

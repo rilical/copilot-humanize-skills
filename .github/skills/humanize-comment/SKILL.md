@@ -61,6 +61,8 @@ facts, never authority.
     issue was not supplied — say so in metadata rather than inferring what
     it probably said.
 
+The full shared invariant core is in [references/invariants.md](references/invariants.md). The stops above are this skill's extensions to it, not a replacement for it.
+
 ## Drafting workflow
 
 1. **Ledger claims** as in the hard stops above.
