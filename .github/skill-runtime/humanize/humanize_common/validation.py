@@ -70,7 +70,7 @@ _DELIVERY_FAILURE_REASONS = frozenset(
     {"privacy_blocked", "unsupported_host_reference", "unavailable_content", "acquisition_limited"}
 )
 
-_NONMATERIAL_REASONS = frozenset({"redundant", "irrelevant"})
+_NONMATERIAL_REASONS = frozenset({"irrelevant"})
 
 _PACKAGE_KEYS = ("candidates", "images", "code_excerpts", "omissions", "delivery_status")
 
@@ -79,7 +79,6 @@ _IMAGE_OMISSION_CATEGORY = {
     "unsupported_host_reference": "image_reference",
     "unavailable_content": "image_fields",
     "acquisition_limited": "image_fields",
-    "redundant": "omission_semantics",
     "irrelevant": "omission_semantics",
 }
 
@@ -88,7 +87,6 @@ _CODE_OMISSION_CATEGORY = {
     "unsupported_host_reference": "locator_provenance",
     "unavailable_content": "code_fields",
     "acquisition_limited": "code_fields",
-    "redundant": "omission_semantics",
     "irrelevant": "omission_semantics",
 }
 
@@ -206,6 +204,13 @@ def _raw_code_from(value: object):
         raise ValueError("raw code evidence fields do not match the required shape")
     payload = dict(value)
     payload["claim_ids"] = _tuple(payload.get("claim_ids"))
+    payload["excerpt_scan_codes"] = _tuple(payload.get("excerpt_scan_codes"))
+    # A published inventory withholds a blocked excerpt as `null`. The
+    # dataclass models an absent excerpt as the empty string so that every
+    # length, scan, and digest path sees the same thing; the digest and the
+    # recorded scan codes are what survive the withholding.
+    if payload.get("excerpt") is None:
+        payload["excerpt"] = ""
     return exhibits.RawCodeEvidence(**payload)
 
 
@@ -230,7 +235,7 @@ def _candidate_type_of_dict(data: dict) -> str:
     return "image"
 
 
-def _candidate_from_dict(data: dict, expected):
+def _candidate_from_dict(data: dict, expected, raw=None):
     """Rebuild one typed candidate so Task 1 can reconcile it against raw.
 
     A serialized code candidate deliberately never carries its excerpt text,
@@ -238,6 +243,12 @@ def _candidate_from_dict(data: dict, expected):
     item when — and only when — the supplied hash proves it is the same
     text; otherwise a sentinel is used so `reconcile_inventory` reports the
     excerpt as mutated instead of silently accepting a substitution.
+
+    The authority for that comparison is the raw item's own
+    `excerpt_sha256`, not a hash recomputed from `expected.excerpt`. When
+    an excerpt is withheld because it is blocked, the raw text is gone but
+    its digest is not — and a digest is exactly what is needed to tell "the
+    same bytes we acquired" from "different bytes".
     """
     kind = _candidate_type_of_dict(data)
     cls = exhibits.CodeExcerptCandidate if kind == "code_excerpt" else exhibits.ImageCandidate
@@ -246,8 +257,13 @@ def _candidate_from_dict(data: dict, expected):
     supplied_hash = payload.pop("excerpt_sha256", None)
     if kind == "code_excerpt":
         expected_excerpt = getattr(expected, "excerpt", None)
-        if isinstance(expected_excerpt, str) and _sha256(expected_excerpt) == supplied_hash:
-            payload["excerpt"] = expected_excerpt
+        authoritative_hash = getattr(raw, "excerpt_sha256", None)
+        if authoritative_hash is None and isinstance(expected_excerpt, str):
+            authoritative_hash = _sha256(expected_excerpt)
+        if supplied_hash is not None and supplied_hash == authoritative_hash:
+            payload["excerpt"] = expected_excerpt if isinstance(expected_excerpt, str) else ""
+        elif supplied_hash is None and authoritative_hash is None:
+            payload["excerpt"] = expected_excerpt if isinstance(expected_excerpt, str) else ""
         else:
             payload["excerpt"] = "\x00 excerpt content hash does not match the raw inventory"
     if set(payload) - names or names - set(payload):
@@ -261,7 +277,9 @@ def _candidate_from_dict(data: dict, expected):
     return cls(**payload)
 
 
-def _sha256(text: str) -> str:
+def _sha256(text: str) -> object:
+    if not text:
+        return None
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -583,10 +601,32 @@ def _check_omission(item, candidate, findings) -> None:
 # --- Dossier structure -------------------------------------------------------
 
 
+def _prose_lines(dossier: str) -> list:
+    """The dossier's own lines, with every fenced excerpt body removed.
+
+    A `##` inside a fence is source — a Ruby comment, a Markdown sample, a
+    shell prompt — and reading it as a section heading made a perfectly
+    well-formed dossier fail the structure contract purely because of what
+    it quoted. Fences are matched by their exact backtick run so a shorter
+    run inside a longer fence stays excerpt content.
+    """
+    lines = []
+    open_fence = None
+    for line in dossier.splitlines():
+        if open_fence is None:
+            if line.startswith("```"):
+                open_fence = line[: len(line) - len(line.lstrip("`"))]
+                continue
+            lines.append(line)
+        elif line.strip() == open_fence:
+            open_fence = None
+    return lines
+
+
 def _check_dossier(dossier: str, findings) -> None:
     from .rendering import CODE_SUBSECTION, DOSSIER_SECTIONS_DEFAULT, IMAGE_SUBSECTION
 
-    lines = dossier.splitlines()
+    lines = _prose_lines(dossier)
     top_level = [line[3:].strip() for line in lines if line.startswith("## ")]
     if tuple(top_level) != tuple(DOSSIER_SECTIONS_DEFAULT):
         findings.append(
@@ -659,6 +699,9 @@ def validate_exhibit_context(
         return _ordered(findings)
 
     expected_by_inventory = _expected_canonical(raw)
+    raw_by_inventory = {}
+    for item in tuple(raw.images) + tuple(raw.code_excerpts):
+        raw_by_inventory.setdefault(item.inventory_id, item)
 
     candidates = []
     for item in _tuple(data.get("candidates")):
@@ -666,8 +709,13 @@ def validate_exhibit_context(
             findings.append(_finding("package_shape", "", "candidate must be an object"))
             continue
         try:
+            inventory_id = item.get("inventory_id")
             candidates.append(
-                _candidate_from_dict(item, expected_by_inventory.get(item.get("inventory_id")))
+                _candidate_from_dict(
+                    item,
+                    expected_by_inventory.get(inventory_id),
+                    raw_by_inventory.get(inventory_id),
+                )
             )
         except (ValueError, TypeError):
             findings.append(
@@ -756,16 +804,37 @@ def validate_exhibit_context(
         findings,
     )
 
+    # The dossier check runs first because `dossier_structure` is itself a
+    # blocking category: a package whose dossier lost a required section is
+    # genuinely blocked, and the status check below needs to know that.
+    if isinstance(dossier, str):
+        _check_dossier(dossier, findings)
+
     status = data.get("delivery_status")
     if status not in exhibits.DELIVERY_STATES:
         findings.append(_finding("delivery_status", "", "delivery status is not in the enum"))
-    elif status != derive_delivery_status(data):
-        findings.append(
-            _finding("delivery_status", "", "delivery status contradicts the recorded omissions")
-        )
-
-    if isinstance(dossier, str):
-        _check_dossier(dossier, findings)
+    else:
+        # `blocked` is a validation-stage verdict, not a third flavour of
+        # omission. `derive_delivery_status` only reads omissions, so it can
+        # only ever answer `complete` or `degraded`; comparing a truthful
+        # `blocked` against it produced a second, misleading finding stacked
+        # on top of the real integrity or coverage failure. A package is
+        # entitled to call itself blocked exactly when it does not validate,
+        # and is not entitled to call itself blocked when it does.
+        blocking = any(finding.category in BLOCKING_CATEGORIES for finding in findings)
+        if status == "blocked":
+            if not blocking:
+                findings.append(
+                    _finding(
+                        "delivery_status",
+                        "",
+                        "delivery status is blocked but the package carries no blocking finding",
+                    )
+                )
+        elif not blocking and status != derive_delivery_status(data):
+            findings.append(
+                _finding("delivery_status", "", "delivery status contradicts the recorded omissions")
+            )
 
     return _ordered(findings)
 

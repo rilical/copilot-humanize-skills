@@ -93,6 +93,7 @@ UNKNOWN_EXHIBIT_CATEGORY = "exhibit_package_shape"
 
 BLOCK_CATEGORIES = {
     "authorization_header",
+    "aws_access_key",
     "forbidden_name",
     "github_token",
     "private_key",
@@ -120,6 +121,11 @@ PRIVATE_KEY_RE = re.compile(
 GITHUB_TOKEN_RE = re.compile(
     r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b"
 )
+# The exhibit runtime's scanner has blocked AWS access key IDs since the
+# start; this validator — the last gate before a draft is published — did
+# not, so a key that reached a body outside the exhibit pipeline was caught
+# only by the generic entropy heuristic, which merely asks for review.
+AWS_ACCESS_KEY_RE = re.compile(r"\b(?:AKIA|ASIA|ABIA|ACCA|AIDA|AROA|ANPA|ANVA)[0-9A-Z]{16}\b")
 AUTHORIZATION_RE = re.compile(
     r"\bauthorization\s*:\s*(?P<value>\S+(?:[ \t]+\S+)?)",
     re.IGNORECASE,
@@ -191,6 +197,13 @@ class Finding:
     category: str
     file: str
     line: int
+    # A finding that cannot say *which* exhibit failed is not actionable.
+    # `subject` is the exhibit, candidate, or omission identifier, which the
+    # exhibit runtime has already proved scan-clean and length-bounded; it
+    # is never a value the author supplied. `detail` is fixed, generated
+    # prose from a closed set, never an echo of the offending content.
+    subject: str = ""
+    detail: str = ""
 
 
 def reject_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -396,6 +409,7 @@ def validate_bytes(label: str, data: bytes, policy: Policy) -> list[Finding]:
         ("structured_identifier", identifier_pattern),
         ("private_key", PRIVATE_KEY_RE),
         ("github_token", GITHUB_TOKEN_RE),
+        ("aws_access_key", AWS_ACCESS_KEY_RE),
         ("sensitive_assignment", SENSITIVE_ASSIGNMENT_RE),
         ("url_userinfo", URL_USERINFO_RE),
         ("sensitive_query_parameter", SENSITIVE_QUERY_RE),
@@ -506,7 +520,7 @@ def _identifiers_are_unique(items: object, key: str) -> bool:
     return True
 
 
-def _exhibit_findings(data: dict) -> list[Finding]:
+def _exhibit_findings(data: dict, dossier: str | None = None) -> list[Finding]:
     """Reconcile the exhibit package against the raw inventory."""
     try:
         validation = load_exhibit_validation()
@@ -519,6 +533,7 @@ def _exhibit_findings(data: dict) -> list[Finding]:
             data["evidence_exhibits"],
             [source["source_id"] for source in data["sources"]],
             [claim["claim_id"] for claim in data["claims"]],
+            dossier=dossier,
         )
     except Exception:
         return [Finding("scanner_error", "context", 1)]
@@ -528,13 +543,34 @@ def _exhibit_findings(data: dict) -> list[Finding]:
         category = "exhibit_{0}".format(result.category)
         if category not in EXHIBIT_BLOCK_CATEGORIES | EXHIBIT_REVIEW_CATEGORIES:
             category = UNKNOWN_EXHIBIT_CATEGORY
-        finding = Finding(category, "context", 1)
+        finding = Finding(
+            category,
+            "context",
+            1,
+            _safe_finding_text(getattr(result, "subject", "")),
+            _safe_finding_text(getattr(result, "detail", "")),
+        )
         if finding not in findings:
             findings.append(finding)
     return findings
 
 
-def validate_context(data: object, expected_kind: str) -> list[Finding]:
+def _safe_finding_text(value: object) -> str:
+    """Pass through the runtime's own safe text, and nothing that is not.
+
+    `validation` guarantees a finding's `subject` and `detail` are scan-clean
+    and bounded before it hands them over, so this is a belt-and-braces
+    check on the boundary between two modules rather than the primary
+    defence. Anything unexpected is dropped rather than reported.
+    """
+    if not isinstance(value, str) or len(value) > 200:
+        return ""
+    return value
+
+
+def validate_context(
+    data: object, expected_kind: str, dossier: str | None = None
+) -> list[Finding]:
     limits = _context_limit_findings(data)
     if limits:
         return limits
@@ -617,7 +653,7 @@ def validate_context(data: object, expected_kind: str) -> list[Finding]:
         return [Finding("context_schema", "context", 1)]
 
     if data.get("schema_version") == 2:
-        return _exhibit_findings(data)
+        return _exhibit_findings(data, dossier)
 
     return []
 
@@ -634,20 +670,43 @@ def _parser() -> JsonArgumentParser:
     parser.add_argument("--body", required=True)
     parser.add_argument("--policy", required=True)
     parser.add_argument("--context")
+    # The rendered dossier is a separate artifact from `--body`: the body is
+    # the concise human summary, the dossier is where exhibits live. Without
+    # it, `validate_exhibit_context` skips its structure check entirely, so
+    # the gate existed in the runtime and never ran in production.
+    parser.add_argument("--dossier")
     return parser
+
+
+def _finding_payload(finding: Finding) -> dict[str, object]:
+    """Serialize one finding, adding identifying keys only when they carry a value.
+
+    A finding is a diagnostic, and a diagnostic that echoes supplied text is a
+    leak channel. The base payload is therefore a fixed, value-free triple, and
+    the tests assert that exact key set — so any new key is a deliberate,
+    reviewed addition rather than something that drifted in. `subject` and
+    `detail` are that deliberate addition: they name *which* exhibit failed,
+    are drawn only from scan-checked runtime identifiers (never from supplied
+    content), and appear only on the findings that actually have one. Emitting
+    empty strings everywhere would defeat the guard for no benefit.
+    """
+
+    payload: dict[str, object] = {
+        "category": finding.category,
+        "file": finding.file,
+        "line": finding.line,
+    }
+    if finding.subject:
+        payload["subject"] = finding.subject
+    if finding.detail:
+        payload["detail"] = finding.detail
+    return payload
 
 
 def _report(status: str, findings: list[Finding]) -> None:
     payload = {
         "status": status,
-        "findings": [
-            {
-                "category": finding.category,
-                "file": finding.file,
-                "line": finding.line,
-            }
-            for finding in findings
-        ],
+        "findings": [_finding_payload(finding) for finding in findings],
     }
     print(json.dumps(payload, indent=2))
 
@@ -662,6 +721,15 @@ def run(arguments: list[str] | None = None) -> int:
         findings.extend(validate_bytes("title", title, policy))
         findings.extend(validate_bytes("body", body, policy))
 
+        dossier = None
+        if args.dossier:
+            dossier_raw = read_regular_file(args.dossier, policy.max_file_bytes, "dossier")
+            findings.extend(validate_bytes("dossier", dossier_raw, policy))
+            try:
+                dossier = dossier_raw.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise ValidationError("file_error", "dossier") from exc
+
         if args.context:
             context_raw = read_regular_file(
                 args.context,
@@ -673,7 +741,7 @@ def run(arguments: list[str] | None = None) -> int:
                 "context_parser",
                 "context",
             )
-            findings.extend(validate_context(context_data, args.kind))
+            findings.extend(validate_context(context_data, args.kind, dossier))
             findings.extend(validate_bytes("context", context_raw, policy))
     except ValidationError as exc:
         _report("ERROR", [Finding(exc.category, exc.file_label, 1)])

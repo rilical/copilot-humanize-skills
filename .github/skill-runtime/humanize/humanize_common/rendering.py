@@ -324,11 +324,42 @@ def render_dossier(
 
 
 def _collapse(lines) -> str:
+    """Tidy the dossier's own blank lines, and nothing inside a fence.
+
+    Collapsing consecutive blanks keeps the assembled sections readable
+    whatever combination of them a caller supplies. But the lines inside a
+    fence are not the renderer's prose — they are the excerpt, split on
+    newlines and quoted verbatim. Two consecutive blank lines there are part
+    of the evidence, and silently removing one is a mutation of the exhibit
+    performed by a cosmetic pass. Fenced regions are therefore copied
+    through untouched.
+
+    The open fence is matched by its exact marker rather than a `startswith`
+    test, because `_fence_for` deliberately lengthens the fence when the
+    excerpt itself contains backticks — so a `` ``` `` *inside* a `` ```` ``
+    fence is excerpt content, not the closing delimiter.
+    """
     result = []
+    open_fence = None
     for line in lines:
-        if line == "" and (not result or result[-1] == ""):
-            continue
+        if open_fence is None:
+            marker = _fence_marker(line)
+            if marker is not None:
+                open_fence = marker
+                result.append(line)
+                continue
+            if line == "" and (not result or result[-1] == ""):
+                continue
+        elif line.strip() == open_fence:
+            open_fence = None
         result.append(line)
     while result and result[-1] == "":
         result.pop()
     return "\n".join(result) + "\n"
+
+
+def _fence_marker(line: str) -> object:
+    """The backtick run opening a fence, or `None` when the line is not one."""
+    if not line.startswith("```"):
+        return None
+    return line[: len(line) - len(line.lstrip("`"))]

@@ -44,7 +44,6 @@ OMISSION_REASONS = (
     "unsupported_host_reference",
     "unavailable_content",
     "acquisition_limited",
-    "redundant",
     "irrelevant",
 )
 DELIVERY_STATES = ("complete", "degraded", "blocked")
@@ -72,7 +71,7 @@ RECONCILIATION_FINDING_KINDS = (
 )
 
 # Omission reasons that mean "material evidence could not be delivered", as
-# opposed to `redundant`/`irrelevant`, which mean "deliberately not selected".
+# opposed to `irrelevant`, which means "deliberately not selected".
 # A selection whose only omissions are deliberate is `complete`; one with any
 # delivery-failure omission is `degraded`. `select_exhibits` never returns
 # `blocked` on its own — that state is reserved for coverage or integrity
@@ -87,8 +86,8 @@ class UndeterminedMaterialityError(ValueError):
     """Raised when selection encounters a candidate whose materiality is `undetermined`.
 
     `undetermined` is a transitional state on the way to `material` or
-    `nonmaterial` — it is not itself a value `redundant`/`irrelevant` may
-    describe, since those omission reasons are valid only for `nonmaterial`
+    `nonmaterial` — it is not itself a value `irrelevant` may describe,
+    since that omission reason is valid only for `nonmaterial`
     candidates. Silently mapping `undetermined` to `irrelevant` would let
     potentially material evidence disappear from the selection without
     anyone resolving whether it actually is material. `select_exhibits`
@@ -278,6 +277,8 @@ class RawCodeEvidence:
     availability: str  # AVAILABILITY_STATES
     materiality: str  # MATERIALITY_STATES
     content_sha256: object = None  # str or None; host-supplied hash when available
+    excerpt_sha256: object = None  # str or None; derived, never trusted from input
+    excerpt_scan_codes: tuple = ()  # derived scan verdict, unioned with any supplied
 
     def __post_init__(self) -> None:
         if not self.inventory_id:
@@ -285,6 +286,30 @@ class RawCodeEvidence:
         _validate_member("RawCodeEvidence.origin", self.origin, ORIGIN_VALUES)
         _validate_member("RawCodeEvidence.availability", self.availability, AVAILABILITY_STATES)
         _validate_member("RawCodeEvidence.materiality", self.materiality, MATERIALITY_STATES)
+        # The digest is derived from the text whenever the text is present,
+        # so a caller cannot pin a digest that does not describe what they
+        # supplied. It is only accepted from the caller when the excerpt is
+        # already withheld — the round-trip of a published inventory, where
+        # the digest is the only remaining handle on the original bytes.
+        derived_digest = _excerpt_content_sha256(self.excerpt)
+        if derived_digest is not None or not self.excerpt_sha256:
+            object.__setattr__(self, "excerpt_sha256", derived_digest)
+        # Scan codes may only accumulate. A withheld excerpt scans clean
+        # because there is nothing left to scan, so the codes recorded when
+        # it was withheld have to survive the round-trip; and a supplied
+        # code can never be dropped by a re-scan that disagrees.
+        recorded = _normalize_str_tuple(self.excerpt_scan_codes)
+        rescanned = _scan_excerpt_codes(self.excerpt)
+        object.__setattr__(
+            self,
+            "excerpt_scan_codes",
+            tuple(sorted(set(recorded) | set(rescanned))),
+        )
+
+    @property
+    def excerpt_withheld(self) -> bool:
+        """True when the excerpt is blocked and must never be published."""
+        return "protected_value_excluded" in self.excerpt_scan_codes
 
 
 @dataclass(frozen=True)
@@ -842,7 +867,15 @@ class CodeExcerptCandidate:
         `normalized_locator` to `None` and forces `privacy_state` to
         `blocked`, exactly as a protected excerpt does.
         """
-        excerpt_text, excerpt_codes = scan_code_excerpt(raw.excerpt)
+        excerpt_text, rescanned_codes = scan_code_excerpt(raw.excerpt)
+        # `raw.excerpt_scan_codes` is the verdict recorded when the excerpt
+        # was first acquired. It matters when the raw item arrived from a
+        # published inventory with its excerpt already withheld: an empty
+        # string scans clean, and re-scanning alone would quietly promote a
+        # blocked candidate back to `safe`.
+        excerpt_codes = _dedupe_tuple(
+            tuple(rescanned_codes) + tuple(raw.excerpt_scan_codes)
+        )
         (explanation_clean, locator_clean), prose_codes = _scan_texts(
             (explanation, raw.locator)
         )
@@ -1376,13 +1409,13 @@ def select_exhibits(candidates: Sequence, *, ids: object = None) -> ExhibitSelec
 
     Every canonical candidate (after `deduplicate_candidates`) resolves to
     exactly one included exhibit or one typed omission — there is no third
-    outcome and nothing is silently dropped. `redundant`/`irrelevant`
-    omissions are only ever produced for `nonmaterial` candidates; every
-    other omission reason means material evidence exists but could not be
-    safely or reliably delivered. A candidate whose materiality is still
+    outcome and nothing is silently dropped. An `irrelevant` omission is
+    only ever produced for a `nonmaterial` candidate; every other omission
+    reason means material evidence exists but could not be safely or
+    reliably delivered. A candidate whose materiality is still
     `undetermined` is neither included nor omitted: selection raises
     `UndeterminedMaterialityError` instead, since `undetermined` is not a
-    resolved judgment `redundant`/`irrelevant` may describe.
+    resolved judgment `irrelevant` may describe.
     """
     ids = ids or ExhibitIds()
     canonical = deduplicate_candidates(candidates)
@@ -1431,6 +1464,46 @@ def _excerpt_content_sha256(excerpt: object) -> object:
     return hashlib.sha256(excerpt.encode("utf-8")).hexdigest()
 
 
+def _normalize_str_tuple(value: object) -> tuple:
+    """Accept a tuple, list, or `None` of codes and return a tuple of strings."""
+    if not value:
+        return ()
+    if isinstance(value, str):
+        return (value,)
+    return tuple(str(item) for item in value)
+
+
+def _scan_excerpt_codes(excerpt: object) -> tuple:
+    """The scan verdict for one excerpt; empty for an absent or empty excerpt."""
+    if not isinstance(excerpt, str) or not excerpt:
+        return ()
+    return tuple(scan_code_excerpt(excerpt)[1])
+
+
+def _raw_code_evidence_to_jsonable(raw: "RawCodeEvidence") -> dict:
+    """Serialize raw code evidence, withholding a blocked excerpt entirely.
+
+    The inventory is a *public* artifact: it travels in the same context
+    file a reviewer reads and a tool consumes. Generic dataclass conversion
+    published `excerpt` verbatim, which meant a scan-blocked excerpt — an
+    AWS key, a token, or text carrying embedded instructions — left the
+    process in the clear even though every downstream exhibit correctly
+    refused to render it.
+
+    Withholding the text does not weaken reconciliation. The inventory is
+    the independent ground truth precisely because it is built separately
+    from the package, and `excerpt_sha256` plus `excerpt_scan_codes` carry
+    exactly the two facts reconciliation needs: which bytes were acquired,
+    and what the scanner concluded about them.
+    """
+    result = {}
+    for field in fields(raw):
+        result[field.name] = _to_jsonable(getattr(raw, field.name))
+    if raw.excerpt_withheld:
+        result["excerpt"] = None
+    return result
+
+
 def _code_excerpt_candidate_to_jsonable(candidate: "CodeExcerptCandidate") -> dict:
     result = {}
     for field in fields(candidate):
@@ -1444,6 +1517,8 @@ def _code_excerpt_candidate_to_jsonable(candidate: "CodeExcerptCandidate") -> di
 def _to_jsonable(value):
     if isinstance(value, CodeExcerptCandidate):
         return _code_excerpt_candidate_to_jsonable(value)
+    if isinstance(value, RawCodeEvidence):
+        return _raw_code_evidence_to_jsonable(value)
     if is_dataclass_instance(value):
         return {field.name: _to_jsonable(getattr(value, field.name)) for field in fields(value)}
     if isinstance(value, (tuple, list)):

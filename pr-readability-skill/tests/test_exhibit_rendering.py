@@ -369,6 +369,62 @@ class PublicContractTests(unittest.TestCase):
         self.assertIn("reconcil", text.lower())
         self.assertIn("relevance", text.lower())
 
+    def test_public_docs_do_not_publish_an_unreachable_omission_reason(self):
+        # `deduplicate_candidates` coalesces exact duplicates into the
+        # canonical candidate, so no survivorless copy is left to omit and
+        # `redundant` can never be produced. Publishing it told a drafter to
+        # author an omission the validator rejects as a silent defect.
+        self.assertNotIn("redundant", exhibits.OMISSION_REASONS)
+        for label, text in self.surfaces():
+            with self.subTest(surface=label):
+                self.assertNotIn("redundant", text)
+                self.assertNotIn("survivorless", text)
+
+    def test_skills_require_a_materiality_classification(self):
+        for name in ("humanize-issue", "humanize-pr"):
+            with self.subTest(skill=name):
+                text = self.skill(name).lower()
+                self.assertIn("material", text)
+                self.assertIn("undetermined", text)
+
+
+class ExcerptFidelityTests(unittest.TestCase):
+    """A rendered fence is a quotation, and a quotation is byte-for-byte.
+
+    Dossier-wide blank-line collapsing ran over every line the renderer had
+    already produced, including the lines split out of an excerpt, so two
+    consecutive blank lines inside quoted source silently became one. That
+    is a mutation of evidence performed by a cosmetic pass.
+    """
+
+    def body(self, excerpt):
+        selection = exhibits.select_exhibits((code_candidate(excerpt=excerpt),))
+        dossier = rendering.render_dossier(selection=selection, **sections())
+        lines = dossier.split("\n")
+        opening = next(
+            index for index, line in enumerate(lines) if line.startswith("```")
+        )
+        closing = next(
+            index
+            for index, line in enumerate(lines)
+            if index > opening and line.startswith("```")
+        )
+        return "\n".join(lines[opening + 1 : closing])
+
+    def test_consecutive_blank_lines_inside_an_excerpt_survive(self):
+        excerpt = "def index\n\n\n  @index ||= Index.new\nend"
+        self.assertEqual(self.body(excerpt), excerpt)
+
+    def test_trailing_blank_lines_inside_an_excerpt_survive(self):
+        excerpt = "first_line\n\n\nlast_line"
+        self.assertEqual(self.body(excerpt), excerpt)
+
+    def test_dossier_prose_is_still_collapsed_around_the_fence(self):
+        dossier = rendering.render_dossier(
+            selection=exhibits.select_exhibits((code_candidate(),)), **sections()
+        )
+        self.assertNotIn("\n\n\n", dossier)
+
 
 def _scan(text):
     from humanize_common import humanize_runtime

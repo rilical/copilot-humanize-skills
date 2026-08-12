@@ -73,8 +73,14 @@ Exhibits are rendered into the reviewer dossier, under `### Evidence media` and 
 | Relevant image with `unknown` or blocked privacy state | Omit with reason `privacy_blocked` |
 | Image whose locator points at a host the record cannot resolve | Omit with reason `unsupported_host_reference` |
 | Content the record says could not be fetched or fully acquired | Omit with reason `unavailable_content` or `acquisition_limited` |
-| Exact duplicate of an included exhibit | Coalesce, then omit the survivorless copy as `redundant` |
+| Exact duplicate of an included exhibit | Coalesce into the canonical candidate; no omission is recorded |
 | Candidate with no bearing on any claim | Omit with reason `irrelevant` |
 | Focused acquired lines carrying the mechanism | Include as an exhibit under `### Focused source excerpts` |
 
 Every relevant candidate is included or omitted with one of those reasons. A candidate that is neither is a silent omission, which is a defect. Bug and incident follow-up profiles carry the highest exhibit burden, because mechanism claims there usually rest on an image or a code path.
+
+### Classifying materiality
+
+Every candidate carries a materiality of `material`, `nonmaterial`, or `undetermined`, and selection reads it before anything else. `material` means the candidate bears on a claim; `nonmaterial` means it does not, and is the only state an `irrelevant` omission may describe.
+
+`undetermined` is a transitional state, not an answer. Selection refuses to classify a candidate that still carries it and fails closed rather than guessing — because guessing `nonmaterial` would let evidence that might matter disappear behind an `irrelevant` omission with nobody having decided. Resolve every candidate to `material` or `nonmaterial` before selecting; if a candidate genuinely cannot be resolved, that is a finding to surface, not a value to default.

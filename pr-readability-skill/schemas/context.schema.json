@@ -320,7 +320,7 @@
       "enum": [
         "available",
         "unavailable",
-        "unknown"
+        "limited"
       ]
     },
     "privacy_state": {
@@ -353,7 +353,8 @@
         "authority": {
           "enum": [
             "human",
-            "host"
+            "host",
+            null
           ]
         },
         "reference": {
@@ -430,7 +431,9 @@
         "claim_ids",
         "availability",
         "materiality",
-        "content_sha256"
+        "content_sha256",
+        "excerpt_sha256",
+        "excerpt_scan_codes"
       ],
       "properties": {
         "inventory_id": {
@@ -465,6 +468,16 @@
         },
         "content_sha256": {
           "$ref": "#/$defs/nullable_text"
+        },
+        "excerpt_sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "\\A[0-9a-f]{64}\\Z"
+        },
+        "excerpt_scan_codes": {
+          "$ref": "#/$defs/text_list"
         }
       }
     },
@@ -659,7 +672,6 @@
       "required": [
         "exhibit_id",
         "candidate_id",
-        "inventory_id",
         "source_id",
         "reference",
         "alt_text",
@@ -676,9 +688,6 @@
           "$ref": "#/$defs/identifier"
         },
         "candidate_id": {
-          "$ref": "#/$defs/identifier"
-        },
-        "inventory_id": {
           "$ref": "#/$defs/identifier"
         },
         "source_id": {
@@ -719,7 +728,6 @@
       "required": [
         "exhibit_id",
         "candidate_id",
-        "inventory_id",
         "source_id",
         "locator",
         "head_sha",
@@ -735,9 +743,6 @@
           "$ref": "#/$defs/identifier"
         },
         "candidate_id": {
-          "$ref": "#/$defs/identifier"
-        },
-        "inventory_id": {
           "$ref": "#/$defs/identifier"
         },
         "source_id": {
@@ -775,12 +780,11 @@
       "required": [
         "omission_id",
         "candidate_id",
-        "inventory_id",
-        "candidate_type",
         "reason",
         "detail",
         "claim_ids",
-        "source_id"
+        "source_id",
+        "privacy_state"
       ],
       "properties": {
         "omission_id": {
@@ -789,22 +793,12 @@
         "candidate_id": {
           "$ref": "#/$defs/identifier"
         },
-        "inventory_id": {
-          "$ref": "#/$defs/identifier"
-        },
-        "candidate_type": {
-          "enum": [
-            "image",
-            "code_excerpt"
-          ]
-        },
         "reason": {
           "enum": [
             "privacy_blocked",
             "unsupported_host_reference",
             "unavailable_content",
             "acquisition_limited",
-            "redundant",
             "irrelevant"
           ]
         },
@@ -816,6 +810,9 @@
         },
         "source_id": {
           "$ref": "#/$defs/identifier"
+        },
+        "privacy_state": {
+          "$ref": "#/$defs/privacy_state"
         }
       }
     }

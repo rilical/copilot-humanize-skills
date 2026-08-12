@@ -143,7 +143,9 @@
         ],
         "availability": "available",
         "materiality": "material",
-        "content_sha256": null
+        "content_sha256": null,
+        "excerpt_sha256": "6aebd5b3e621b83a4078c67183170985700cfd78d7625d0219d10f1d55ee1758",
+        "excerpt_scan_codes": []
       },
       {
         "inventory_id": "INV-CODE-CHAINING",
@@ -158,7 +160,9 @@
         ],
         "availability": "available",
         "materiality": "material",
-        "content_sha256": null
+        "content_sha256": null,
+        "excerpt_sha256": "04121903f90847dd1163317ae8e8293bb86d4330469de7ef46020db2c936d323",
+        "excerpt_scan_codes": []
       }
     ]
   },

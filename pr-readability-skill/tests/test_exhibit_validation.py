@@ -607,5 +607,160 @@ class CheckedInDemoTests(unittest.TestCase):
         self.assertEqual(findings, ())
 
 
+class WithheldExcerptReconciliationTests(unittest.TestCase):
+    """A withheld excerpt must still reconcile, by digest rather than by text.
+
+    Serializing a scan-blocked excerpt was the leak; refusing to reconcile
+    without it would be the overcorrection. The serialized inventory keeps a
+    digest and the scan verdict, and the validator has to reach the same
+    include-or-omit conclusion from those alone.
+    """
+
+    _AWS_KEY = "AKIA" + ("Q7" * 8)
+
+    def inventory_with_blocked_excerpt(self):
+        images = raw_inventory().images
+        blocked = exhibits.RawCodeEvidence(
+            inventory_id="INV-CODE-1",
+            origin="acquired",
+            source_id="S002",
+            locator="example/repository/search_index.rb:20-25",
+            head_sha="deadbeef",
+            language="ruby",
+            excerpt='AWS_ACCESS_KEY_ID = "{0}"'.format(self._AWS_KEY),
+            claim_ids=("C001",),
+            availability="available",
+            materiality="material",
+        )
+        return exhibits.inventory_from_raw(images=images, code_excerpts=(blocked,))
+
+    def package(self, inventory):
+        candidates = tuple(
+            exhibits.ImageCandidate.from_raw(
+                raw,
+                candidate_id="CIMG00{0}".format(index + 1),
+                alt_text="Supplied capture {0}".format(index + 1),
+                caption="Supplied capture {0}".format(index + 1),
+            )
+            for index, raw in enumerate(inventory.images)
+        ) + (
+            exhibits.CodeExcerptCandidate.from_raw(
+                inventory.code_excerpts[0],
+                candidate_id="CCODE001",
+                explanation="The caller adds each root and its members",
+            ),
+        )
+        return exhibits.selection_to_dict(exhibits.select_exhibits(candidates))
+
+    def round_tripped_inventory(self, inventory):
+        return json.loads(json.dumps(exhibits.selection_to_dict(inventory)))
+
+    def test_blocked_excerpt_package_reconciles_from_the_public_inventory(self):
+        inventory = self.inventory_with_blocked_excerpt()
+        data = json.loads(json.dumps(self.package(inventory)))
+        findings = validation.validate_exhibit_context(
+            self.round_tripped_inventory(inventory), data, {"S001", "S002"}, {"C001"}
+        )
+        self.assertEqual(
+            {finding.category for finding in findings} - {"delivery_status"},
+            set(),
+            findings,
+        )
+
+    def test_blocked_excerpt_is_absent_from_every_published_collection(self):
+        inventory = self.inventory_with_blocked_excerpt()
+        serialized = json.dumps(
+            {
+                "evidence_inventory": exhibits.selection_to_dict(inventory),
+                "evidence_exhibits": self.package(inventory),
+            }
+        )
+        self.assertNotIn(self._AWS_KEY, serialized)
+
+    def test_a_tampered_excerpt_digest_is_still_reported_as_mutated(self):
+        inventory = self.round_tripped_inventory(raw_inventory())
+        data = valid_package()
+        for candidate in data["candidates"]:
+            if candidate["inventory_id"] == "INV-CODE-1":
+                candidate["excerpt_sha256"] = "0" * 64
+        findings = validation.validate_exhibit_context(
+            inventory, data, {"S001", "S002"}, {"C001"}
+        )
+        self.assertIn("inventory_reconciliation", {finding.category for finding in findings})
+
+
+class BlockedDeliveryStatusTests(unittest.TestCase):
+    """`blocked` is a validation-stage verdict, not a third omission flavor.
+
+    `derive_delivery_status` only ever reads omissions, so it can only ever
+    answer `complete` or `degraded`. A package that fails integrity or
+    coverage was being told its honest `blocked` status "contradicts the
+    recorded omissions" — a second, misleading finding stacked on top of the
+    real one. `blocked` is honest exactly when the package does not validate.
+    """
+
+    def test_a_failing_package_may_declare_blocked_without_a_status_finding(self):
+        data = silent_omission()
+        data["delivery_status"] = "blocked"
+        findings = validation.validate_exhibit_context(
+            raw_inventory(), data, {"S001", "S002"}, {"C001"}
+        )
+        categories = {finding.category for finding in findings}
+        self.assertIn("candidate_coverage", categories)
+        self.assertNotIn("delivery_status", categories)
+
+    def test_a_clean_package_may_not_claim_blocked(self):
+        data = valid_package()
+        data["delivery_status"] = "blocked"
+        findings = validation.validate_exhibit_context(
+            raw_inventory(), data, {"S001", "S002"}, {"C001"}
+        )
+        self.assertEqual({finding.category for finding in findings}, {"delivery_status"})
+
+    def test_a_clean_package_still_has_to_match_its_omissions(self):
+        data = valid_package()
+        data["delivery_status"] = "complete"
+        findings = validation.validate_exhibit_context(
+            raw_inventory(), data, {"S001", "S002"}, {"C001"}
+        )
+        self.assertIn("delivery_status", {finding.category for finding in findings})
+
+
+class FenceAwareDossierTests(unittest.TestCase):
+    """A `##` inside a fenced excerpt is source, not a dossier section heading."""
+
+    def dossier_with_fenced_hashes(self):
+        return (
+            "## Decision summary\n\n"
+            "## Evidence ledger\n\n"
+            "### Focused source excerpts\n\n"
+            "```ruby\n"
+            "## not a heading, just a Ruby comment\n"
+            "index.add(root, member)\n"
+            "```\n\n"
+            "## Conflicts and unknowns\n\n"
+            "## Review map\n"
+        )
+
+    def test_headings_inside_a_code_fence_are_not_dossier_sections(self):
+        findings = validation.validate_exhibit_context(
+            raw_inventory(),
+            valid_package(),
+            {"S001", "S002"},
+            {"C001"},
+            dossier=self.dossier_with_fenced_hashes(),
+        )
+        self.assertNotIn("dossier_structure", {finding.category for finding in findings})
+
+    def test_a_real_missing_section_still_blocks_with_a_fence_present(self):
+        dossier = self.dossier_with_fenced_hashes().replace(
+            "## Conflicts and unknowns\n\n", ""
+        )
+        findings = validation.validate_exhibit_context(
+            raw_inventory(), valid_package(), {"S001", "S002"}, {"C001"}, dossier=dossier
+        )
+        self.assertIn("dossier_structure", {finding.category for finding in findings})
+
+
 if __name__ == "__main__":
     unittest.main()

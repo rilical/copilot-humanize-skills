@@ -23,11 +23,12 @@ Produce a concise, evidence-grounded **draft** for human review. Bind claims to 
 Screenshots and code excerpts follow the same evidence discipline as every other claim.
 
 1. **Inventory first.** Enumerate every supplied image and code excerpt as a raw candidate with its locator, source, and the claims it supports. A candidate outside that inventory cannot appear in the draft, and an unsupplied locator is never reconstructed or completed.
-2. **Include or record an omission.** Each relevant candidate is included as an exhibit or omitted with a typed reason: `privacy_blocked`, `unsupported_host_reference`, `unavailable_content`, `acquisition_limited`, `redundant`, or `irrelevant`. A candidate that is silently dropped is a defect.
-3. **Privacy needs an attestation.** Include an image only when a human or the hosting system attests it is safe; `unknown` is omitted as `privacy_blocked`. Model visual judgment authorizes nothing, because the model never sees the image.
-4. **Code excerpts stay focused.** Quote only acquired lines that carry the mechanism, anchored to `path:start-end@sha` at the supplied head SHA. Never widen the window, and never paste a file.
-5. **Exhibits live in the machine context, not the body.** They render into the reviewer dossier under `### Evidence media` and `### Focused source excerpts`, nested inside the Evidence ledger. The body stays concise and refers to evidence by name.
-6. **State the delivery status.** `complete` when every material candidate was delivered; `degraded` when a delivery failure such as `privacy_blocked` or `unsupported_host_reference` kept material evidence out. Report degradation plainly.
+2. **Classify materiality, and never guess it.** Each candidate is `material`, `nonmaterial`, or `undetermined`. Only a `nonmaterial` candidate may be omitted as `irrelevant`. `undetermined` means unresolved, not unimportant: selection fails closed on it instead of assuming the evidence does not matter. Resolve it before drafting.
+3. **Include or record an omission.** Each relevant candidate is included as an exhibit or omitted with a typed reason: `privacy_blocked`, `unsupported_host_reference`, `unavailable_content`, `acquisition_limited`, or `irrelevant`. A candidate that is silently dropped is a defect.
+4. **Privacy needs an attestation.** Include an image only when a human or the hosting system attests it is safe; `unknown` is omitted as `privacy_blocked`. Model visual judgment authorizes nothing, because the model never sees the image.
+5. **Code excerpts stay focused.** Quote only acquired lines that carry the mechanism, anchored to `path:start-end@sha` at the supplied head SHA. Never widen the window, and never paste a file.
+6. **Exhibits live in the machine context, not the body.** They render into the reviewer dossier under `### Evidence media` and `### Focused source excerpts`, nested inside the Evidence ledger. The body stays concise and refers to evidence by name.
+7. **State the delivery status.** `complete` when every material candidate was delivered; `degraded` when a delivery failure such as `privacy_blocked` or `unsupported_host_reference` kept material evidence out. Report degradation plainly.
 
 ## Drafting workflow
 

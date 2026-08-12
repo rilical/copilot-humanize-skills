@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -113,6 +114,10 @@ def v2_inventory_data() -> dict[str, object]:
                 "availability": "available",
                 "materiality": "material",
                 "content_sha256": None,
+                "excerpt_sha256": hashlib.sha256(
+                    b"members.each { |member| root.add(member) }"
+                ).hexdigest(),
+                "excerpt_scan_codes": [],
             }
         ],
     }
@@ -205,6 +210,7 @@ class ValidatorTestCase(unittest.TestCase):
         title: Path | None = None,
         policy: Path | None = None,
         context: Path | None = None,
+        dossier: Path | None = None,
         kind: str = "issue",
     ) -> subprocess.CompletedProcess[str]:
         args: list[object] = [
@@ -219,6 +225,8 @@ class ValidatorTestCase(unittest.TestCase):
         ]
         if context is not None:
             args.extend(["--context", context])
+        if dossier is not None:
+            args.extend(["--dossier", dossier])
         return self.run_cli(*args)
 
     def report(self, result: subprocess.CompletedProcess[str]) -> dict[str, object]:
@@ -787,6 +795,158 @@ class PolicyApiTests(ValidatorTestCase):
         self.assertEqual(policy.policy_version, 1)
         self.assertEqual(policy.identifier_labels[0], "account_id")
         self.assertIsInstance(policy.identifier_labels, tuple)
+
+
+class AwsAccessKeyDetectorTests(ValidatorTestCase):
+    """The runtime scanner blocks AWS access keys; the final validator did not.
+
+    Defense in depth means the last gate does not have a hole the first gate
+    covers. A key that reached a draft body by any path other than the
+    exhibit pipeline was previously only caught by the generic entropy
+    heuristic, which is a REVIEW, not a BLOCK.
+    """
+
+    _AWS_KEY = "AKIA" + ("Q7" * 8)
+
+    def test_aws_access_key_in_the_body_blocks_without_echoing_it(self):
+        report = self.assert_blocked_without_echo(
+            self._AWS_KEY,
+            "aws_access_key",
+            text="AWS_ACCESS_KEY_ID={0}\n".format(self._AWS_KEY),
+        )
+        self.assertEqual(report["status"], "BLOCK")
+
+    def test_aws_access_key_category_is_a_block_category(self):
+        from scripts.validate_draft import BLOCK_CATEGORIES
+
+        self.assertIn("aws_access_key", BLOCK_CATEGORIES)
+
+
+class DossierGateTests(ValidatorTestCase):
+    """Check #13 only runs when the rendered dossier is actually handed to it.
+
+    `validate_exhibit_context` takes `dossier` as a keyword-only argument
+    that defaults to `None`, and the production CLI never passed one — so
+    the dossier structure check existed, was tested in isolation, and never
+    ran against a real draft.
+    """
+
+    def write_context(self, data: object) -> Path:
+        return write(self.work / "context.json", json.dumps(data))
+
+    def valid_dossier(self) -> str:
+        return (
+            "## Decision summary\n\n"
+            "Synthetic summary.\n\n"
+            "## Evidence ledger\n\n"
+            "### Focused source excerpts\n\n"
+            "```ruby\n"
+            "## a Ruby comment that is not a dossier heading\n"
+            "index.add(root, member)\n"
+            "```\n\n"
+            "## Conflicts and unknowns\n\n"
+            "## Review map\n"
+        )
+
+    def test_valid_dossier_passes_the_structure_gate(self):
+        context = self.write_context(v2_context())
+        dossier = write(self.work / "dossier.md", self.valid_dossier())
+        result = self.validate(context=context, dossier=dossier)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.report(result)["status"], "PASS")
+
+    def test_malformed_dossier_blocks_through_the_cli(self):
+        context = self.write_context(v2_context())
+        dossier = write(
+            self.work / "dossier.md",
+            "## Decision summary\n\n## Evidence ledger\n\n## Review map\n",
+        )
+        result = self.validate(context=context, dossier=dossier)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        report = self.report(result)
+        self.assertEqual(report["status"], "BLOCK")
+        self.assertIn(
+            "exhibit_dossier_structure", {item["category"] for item in report["findings"]}
+        )
+
+    def test_promoted_exhibit_subsection_blocks_through_the_cli(self):
+        context = self.write_context(v2_context())
+        dossier = write(
+            self.work / "dossier.md",
+            "## Decision summary\n\n## Evidence ledger\n\n## Evidence media\n\n"
+            "## Conflicts and unknowns\n\n## Review map\n",
+        )
+        result = self.validate(context=context, dossier=dossier)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(
+            "exhibit_dossier_structure",
+            {item["category"] for item in self.report(result)["findings"]},
+        )
+
+
+class ExhibitFindingDetailTests(ValidatorTestCase):
+    """A finding that cannot identify its exhibit cannot be acted on.
+
+    Every exhibit finding collapsed to `{"category": ..., "file": "context"}`,
+    discarding the safe, scan-checked subject the runtime had already
+    computed. The identifier is what turns "something is wrong in your
+    context" into "exhibit EIMG002 is wrong".
+    """
+
+    def write_context(self, data: object) -> Path:
+        return write(self.work / "context.json", json.dumps(data))
+
+    def failing_context(self) -> dict[str, object]:
+        data = v2_context()
+        exhibits_data = data["evidence_exhibits"]
+        exhibits_data["omissions"] = [
+            omission
+            for omission in exhibits_data["omissions"]
+            if omission["candidate_id"] != "CIMG002"
+        ]
+        return data
+
+    def test_exhibit_finding_names_the_failing_subject(self):
+        context = self.write_context(self.failing_context())
+        result = self.validate(context=context)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        findings = self.report(result)["findings"]
+        coverage = [
+            item
+            for item in findings
+            if item["category"] == "exhibit_candidate_coverage"
+        ]
+        self.assertTrue(coverage, findings)
+        self.assertEqual(coverage[0]["subject"], "CIMG002")
+        self.assertTrue(coverage[0]["detail"])
+
+    def test_a_finding_without_a_subject_omits_the_key_entirely(self):
+        """A value-free finding stays value-free.
+
+        The report's base shape is a fixed `{category, file, line}` triple, and
+        a sibling test asserts that exact key set to keep the diagnostic from
+        becoming a leak channel. `subject`/`detail` are additive and only
+        appear where the runtime actually identified something, so a
+        non-exhibit finding is byte-for-byte what it always was.
+        """
+
+        write(self.body, "account_id: 4471002\n")
+        result = self.validate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        findings = self.report(result)["findings"]
+        self.assertTrue(findings)
+        for item in findings:
+            self.assertEqual(set(item), {"category", "file", "line"})
+
+    def test_finding_subject_never_carries_a_supplied_value(self):
+        secret = "ghp_" + ("e" * 36)
+        data = v2_context()
+        data["evidence_exhibits"]["images"][0]["exhibit_id"] = secret
+        context = self.write_context(data)
+        result = self.validate(context=context)
+        self.assertIn(result.returncode, (1, 2))
+        self.assertNotIn(secret, result.stdout)
+        self.assertNotIn(secret, result.stderr)
 
 
 if __name__ == "__main__":
