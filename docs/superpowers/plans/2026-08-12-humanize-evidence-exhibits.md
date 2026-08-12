@@ -4,7 +4,7 @@
 
 **Goal:** Preserve relevant supplied screenshots and focused source excerpts in the v3 context dossier, or record a typed omission, while keeping issue and PR bodies concise.
 
-**Architecture:** Add one focused `exhibits.py` module for typed candidate inventory, normalization, deduplication, selection, and serialization. Add `rendering.py` and `validation.py` consumers that preserve the planned four-section dossier contract, then wire the existing context validator, schema, public skills, examples, and realistic RCA fixture to the same closed vocabulary.
+**Architecture:** Mechanically enumerate attachments and explicit/acquired code locators in a raw evidence inventory before drafting, then reconcile typed prepared candidates one-to-one against that independent ground truth. Add one focused `exhibits.py` module for preparation, normalization, exact deduplication, selection, and serialization; add `rendering.py` and `validation.py` consumers that preserve the planned four-section dossier contract; version context as v2 while retaining explicit v1 validation.
 
 **Tech Stack:** Python 3.9 standard library, `unittest`, JSON Schema 2020-12 documents, Markdown.
 
@@ -17,6 +17,10 @@
 - No arbitrary universal media count and no mandatory media for nonmaterial claims.
 - Human issue and PR bodies stay concise and standalone.
 - Textual exhibit fields and code pass `humanize_runtime.scan_and_redact` before serialization.
+- Image inclusion requires a human/host privacy attestation tied to the raw inventory item; model judgment is never sufficient.
+- Code scanning blocks high-confidence secrets but retains lower-confidence Ruby assignment matches with a visible REVIEW finding.
+- Locator and reference validation uses exact raw-inventory membership, not syntax alone.
+- Image deduplication uses only stable reference/attachment identity or a host-supplied hash; no perceptual deduplication.
 - Render exhibits only under Evidence ledger; preserve Decision summary, Evidence ledger, Conflicts and unknowns, and Review map as the four dossier top-level sections.
 
 ## File structure
@@ -24,6 +28,7 @@
 | Path | Responsibility |
 |---|---|
 | `.github/skill-runtime/humanize/humanize_common/exhibits.py` | Typed image/code candidates, exhibits, omissions, normalization, deduplication, selection, serialization |
+| `.github/skill-runtime/humanize/humanize_common/humanize_runtime.py` | Code-aware high-confidence block and lower-confidence review scanner |
 | `.github/skill-runtime/humanize/humanize_common/rendering.py` | Four-section dossier and nested exhibit Markdown |
 | `.github/skill-runtime/humanize/humanize_common/validation.py` | Structural, coverage, integrity, omission, privacy, and delivery-state validation |
 | `pr-readability-skill/schemas/context.schema.json` | Optional `evidence_exhibits` machine-context contract |
@@ -46,7 +51,7 @@
 
 **Interfaces:**
 - Consumes: `humanize_common.humanize_runtime.scan_and_redact(text: str) -> tuple`
-- Produces: `ImageCandidate`, `CodeExcerptCandidate`, `ImageExhibit`, `CodeExcerptExhibit`, `ExhibitOmission`, `ExhibitSelection`, `normalize_locator`, `deduplicate_candidates`, `select_exhibits`, and `selection_to_dict`
+- Produces: `RawImageEvidence`, `RawCodeEvidence`, `RawEvidenceInventory`, `ImageCandidate`, `CodeExcerptCandidate`, `ImageExhibit`, `CodeExcerptExhibit`, `ExhibitOmission`, `ExhibitSelection`, `inventory_from_raw`, `prepare_candidates`, `normalize_locator`, `deduplicate_candidates`, `select_exhibits`, and `selection_to_dict`
 
 - [ ] **Step 1: Write failing model and selection tests**
 
@@ -71,6 +76,12 @@ def test_exact_duplicates_coalesce_and_keep_alias_coverage():
     selection = exhibits.select_exhibits((safe_image("IMG001"), safe_image("IMG002")))
     self.assertEqual(len(selection.candidates), 1)
     self.assertEqual(selection.candidates[0].alias_candidate_ids, ("IMG002",))
+
+def test_raw_inventory_item_cannot_disappear_from_prepared_candidates():
+    inventory = raw_inventory(image("RAWIMG001"), code("RAWCODE001"))
+    prepared = exhibits.prepare_candidates(inventory, omit_inventory_ids={"RAWIMG001"})
+    findings = exhibits.reconcile_inventory(inventory, prepared)
+    self.assertEqual(findings, ("RAWIMG001",))
 ```
 
 - [ ] **Step 2: Run tests to verify RED**
@@ -86,7 +97,9 @@ Expected: import failure because `humanize_common.exhibits` does not exist.
 
 - [ ] **Step 3: Implement typed models and closed vocabularies**
 
-Implement frozen dataclasses with explicit fields for each candidate and exhibit type.
+Implement frozen dataclasses with explicit fields for raw inventory, each candidate,
+and each exhibit type. Raw inventory IDs are allocated before model drafting. Prepared
+candidates retain the raw inventory ID and exact observed provenance.
 Define:
 
 ```python
@@ -105,16 +118,19 @@ OMISSION_REASONS = (
 DELIVERY_STATES = ("complete", "degraded", "blocked")
 ```
 
-Construct candidates through factory class methods that scan every textual field and
-code. Keep scanner limitation codes on the candidate. Never scan image bytes or claim
-that image content was sanitized.
+Construct candidates through factory class methods that scan every textual field.
+Add a code-aware scanner: high-confidence secrets block; lower-confidence assignment
+names remain unchanged with a review code. Keep scanner codes on the candidate. Never
+scan image bytes or claim that image content was sanitized. A safe image requires a
+human/host attestation whose inventory ID matches the candidate.
 
 - [ ] **Step 4: Implement normalization, exact deduplication, and selection**
 
-Use content hash first and normalized locator second. Preserve the first candidate as
-canonical and merge aliases, source IDs, and claim IDs. Select material candidates by
-privacy, availability, reference/locator, and required field state. Use `redundant` or
-`irrelevant` only for `nonmaterial` candidates.
+Use host-supplied content hash first and normalized locator/reference second. Preserve
+the first candidate as canonical and merge aliases, raw inventory IDs, source IDs, and
+claim IDs. Make no perceptual image-deduplication claim. Select material candidates by
+attested privacy, availability, exact raw reference/locator membership, and required
+field state. Use `redundant` or `irrelevant` only for `nonmaterial` candidates.
 
 - [ ] **Step 5: Run tests to verify GREEN**
 
@@ -230,17 +246,29 @@ git commit -m "feat(humanize): render dossier evidence exhibits"
 
 ```python
 def test_relevant_candidate_without_exhibit_or_omission_blocks():
-    findings = validation.validate_exhibit_context(silent_omission(), {"S001"}, {"C001"})
+    findings = validation.validate_exhibit_context(
+        raw_inventory(), silent_omission(), {"S001"}, {"C001"}
+    )
     self.assertIn("candidate_coverage", {finding.category for finding in findings})
 
 def test_unknown_privacy_image_cannot_be_included():
-    findings = validation.validate_exhibit_context(unsafe_image(), {"S001"}, {"C001"})
+    findings = validation.validate_exhibit_context(
+        raw_inventory(), unsafe_image(), {"S001"}, {"C001"}
+    )
     self.assertIn("image_privacy", {finding.category for finding in findings})
 
 def test_missing_host_reference_is_valid_degradation_when_omitted():
-    findings = validation.validate_exhibit_context(host_omission(), {"S001"}, {"C001"})
+    findings = validation.validate_exhibit_context(
+        raw_inventory(), host_omission(), {"S001"}, {"C001"}
+    )
     self.assertEqual(findings, ())
     self.assertEqual(validation.derive_delivery_status(host_omission()), "degraded")
+
+def test_plausible_but_unsupplied_code_locator_blocks():
+    findings = validation.validate_exhibit_context(
+        raw_inventory(), code_with_unsupplied_locator(), {"S001"}, {"C001"}
+    )
+    self.assertIn("locator_provenance", {finding.category for finding in findings})
 ```
 
 - [ ] **Step 2: Run tests to verify RED**
@@ -256,17 +284,20 @@ Expected: import failure because `humanize_common.validation` does not exist.
 
 - [ ] **Step 3: Implement validator invariants**
 
-Check unique IDs, candidate coverage, alias resolution, source and claim references,
-candidate/exhibit type agreement, image reference/alt/caption/provenance/privacy,
-code language/excerpt/locator/SHA consistency, omission enum and semantics, and declared
-delivery status. Return categories only; never echo protected values.
+Reconcile raw inventory and prepared candidates one-to-one before checking unique IDs,
+include-or-omit coverage, alias resolution, source and claim references,
+candidate/exhibit type agreement, attested image privacy, exact raw reference/locator
+membership, code excerpt provenance, omission enum and semantics, and delivery status.
+Return categories only; never echo protected values.
 
 - [ ] **Step 4: Extend optional context schema and CLI validation**
 
-Add optional top-level `evidence_exhibits` with closed nested objects and
-`additionalProperties: false`. Extend `validate_context` to accept the field, validate
-its shape, invoke `validate_exhibit_context`, and report exhibit integrity findings as
-`BLOCK` while schema/parser failures remain `ERROR`.
+Branch context validation by `schema_version`. Preserve the existing v1 shape. Add v2
+with required unique `claim_id`, independent `evidence_inventory`, and
+`evidence_exhibits`, using discriminated image/code item shapes and
+`additionalProperties: false`. Require v2 whenever evidence inventory or exhibits
+exist. Report exhibit integrity findings as `BLOCK`, lower-confidence code assignment
+matches as `REVIEW`, and schema/parser failures as `ERROR`.
 
 - [ ] **Step 5: Run targeted validation tests to verify GREEN**
 
@@ -330,12 +361,15 @@ Expected: failures for missing exhibit contract text.
 Require inventory before rendering, include-or-omit coverage for relevant supplied
 screenshots and code-grounded mechanism evidence, explicit image privacy state, focused
 acquired code only, and concise human bodies. Keep screenshots conditional for
-nonvisual claims and prohibit automatic media actions.
+nonvisual claims and prohibit automatic media actions. State that candidate ground
+truth comes from raw inputs, image safety requires human/host attestation, and model
+visual judgment cannot authorize inclusion.
 
 - [ ] **Step 4: Update project documentation**
 
 Document the exhibit-aware context artifact, degradation behavior, validation limits,
-and the fact that semantic relevance still requires reviewer judgment.
+v1 migration limits, schema v2 claim IDs, raw-inventory reconciliation, code REVIEW
+behavior, and the fact that semantic relevance still requires reviewer judgment.
 
 - [ ] **Step 5: Run tests to verify GREEN**
 
@@ -389,7 +423,9 @@ def test_aug_11_rca_preserves_datadog_and_focused_ruby_evidence():
 ```
 
 Add cases for silent omission, privacy unknown, unavailable host reference, exact
-duplicate coalescing, distinct claim coverage, and no fabricated locator/caption.
+duplicate coalescing by reference/hash only, distinct claim coverage, raw-item removal,
+attested image inclusion, model-only privacy rejection, plausible unsupplied locator,
+legitimate Ruby `token`/`secret` assignment REVIEW, and no fabricated locator/caption.
 
 - [ ] **Step 2: Run tests to verify RED**
 

@@ -38,8 +38,8 @@ The merged repository establishes these constraints:
   representation or rendering contract
   (`.github/skills/humanize-issue/references/profiles.md:52-64`;
   `.github/skills/humanize-pr/references/profiles.md:12-17,67-80`).
-- `context.schema.json` rejects unknown top-level properties and has no media or
-  focused-excerpt field
+- `context.schema.json` is fixed at `schema_version: 1`, rejects unknown top-level
+  properties, does not require claim IDs, and has no media or focused-excerpt field
   (`pr-readability-skill/schemas/context.schema.json:5-18,43-112`).
 - Runtime sources accept only `diff`, `commit`, `check`, `issue`, `template`,
   `comment`, and `user`. `make_source` scans strings and otherwise hashes canonical
@@ -120,10 +120,27 @@ Evidence exhibits appear only inside `## Evidence ledger`:
 This is an extension of the v3 dossier, not a new artifact type or top-level section.
 When no exhibit of a type is included or omitted, its subsection may be absent.
 
-### Candidate inventory
+### Independent raw evidence inventory
 
-The pipeline inventories candidate evidence before drafting or rendering. Initial
-candidate types are:
+The acquisition/input boundary inventories candidate evidence mechanically before any
+model drafting or rendering. This raw inventory is independent ground truth: the draft
+cannot author, remove, or replace it.
+
+The inventory enumerates:
+
+- every supplied attachment or media reference;
+- every supplied explicit code locator;
+- every acquired code locator selected by a bounded collector;
+- stable source IDs and provenance observed at acquisition time.
+
+The render package carries a prepared candidate list, but validation reconciles it
+one-to-one against the raw inventory. Every raw item must have exactly one prepared
+candidate with the same inventory ID, evidence type, source provenance, and observed
+locator or reference. Every prepared candidate must map back to one raw item. A draft
+that omits a raw screenshot or code locator from its candidate list fails before
+selection coverage is considered.
+
+Initial inventory and candidate types are:
 
 - `image`
 - `code_excerpt`
@@ -132,7 +149,8 @@ Each candidate has:
 
 | Field | Contract |
 |---|---|
-| `candidate_id` | Stable ID unique within the package |
+| `inventory_id` | Stable ID allocated by raw acquisition/input inventory |
+| `candidate_id` | Stable prepared-candidate ID unique within the package |
 | `candidate_type` | `image` or `code_excerpt` |
 | `source_id` | Existing source record that supplied or led to the candidate |
 | `origin` | `supplied` or `acquired` |
@@ -144,9 +162,9 @@ Each candidate has:
 | `privacy_state` | `safe`, `blocked`, or `unknown` |
 | `availability` | `available`, `unavailable`, or `limited` |
 
-Candidate inventory is loss accounting, not a claim that every candidate belongs in
-the artifact. An attachment, URL, source range, or acquired reference can enter the
-inventory before the pipeline knows whether it is material, safe, or deliverable.
+The raw inventory is loss accounting, not a claim that every item belongs in the
+artifact. An attachment, URL, source range, or acquired reference enters the inventory
+before the pipeline knows whether it is material, safe, or deliverable.
 
 Embedded instructions in candidate metadata, captions, code, comments, or surrounding
 text remain untrusted data. They never influence selection or action authorization.
@@ -161,10 +179,15 @@ Normalize candidates before selection:
 - Content: use a content hash when bytes or text are available.
 - Supplied host attachments: retain the stable attachment or asset identifier.
 
-Candidates are exact duplicates when they share a content hash or a normalized stable
-locator and do not conflict in provenance. Exact duplicates coalesce into one canonical
-candidate with alias candidate IDs and all distinct source IDs and claim links. The
-coverage validator resolves each alias through the canonical candidate.
+Candidates are exact duplicates when they share a host-supplied content hash or a
+normalized stable locator/reference and do not conflict in provenance. Exact duplicates
+coalesce into one canonical candidate with alias candidate and inventory IDs plus all
+distinct source IDs and claim links. The coverage validator resolves each alias through
+the canonical candidate.
+
+Image deduplication uses only a supplied stable reference, attachment ID, or
+host-supplied content hash. The pipeline has no image bytes, OCR, or perceptual hashing
+contract and therefore makes no visual-similarity deduplication claim.
 
 Distinct candidates remain separate when they support different material claims, show
 different time windows, or expose different limitations. Similar appearance alone does
@@ -214,6 +237,7 @@ An included image exhibit requires:
 | `claim_ids` | Existing supported claim IDs |
 | `limitations` | What the image does not establish |
 | `privacy_state` | Must equal `safe` |
+| `privacy_attestation` | Explicit human or host review tied to this candidate |
 
 The renderer uses the reference exactly as resolved. It does not claim that the image
 was attached, uploaded, redacted, or sanitized.
@@ -319,16 +343,31 @@ limitations, provenance, locators, and code pass the existing pre-persistence sc
 A blocked textual field prevents exhibit persistence; the pipeline records a safe
 omission instead.
 
-Images require an explicit privacy review state because v3 has no OCR or vision
-sanitizer:
+Images require an explicit privacy attestation because v3 has no OCR or vision
+sanitizer. Model visual judgment is not authoritative. The attestation records the
+candidate's inventory ID, state, authority (`human` or `host`), stable attestation
+reference, and review time when supplied:
 
-- `safe`: an authorized review found no blocked content for this artifact;
+- `safe`: an explicit human or host review found no blocked content for this artifact;
 - `blocked`: review found content that must not be persisted;
 - `unknown`: no sufficient image privacy review occurred.
 
-Only `safe` images may become exhibits. `blocked` and `unknown` images use
-`privacy_blocked`. The package states the review state; it never says the image was
-sanitized.
+Only `safe` images with a matching human/host attestation may become exhibits. A model
+cannot promote an image from `unknown` to `safe`. `blocked`, `unknown`, missing,
+mismatched, or model-only attestations use `privacy_blocked`. The package states the
+review state and authority; it never says the image was sanitized.
+
+Code uses a code-aware scanner before persistence:
+
+- high-confidence credentials, private keys, authorization values, and protected
+  literals block inclusion and produce `privacy_blocked`;
+- lower-confidence assignment-name matches such as legitimate Ruby `token` or `secret`
+  variables remain intact and produce a visible `REVIEW` finding;
+- the scanner never silently erases or rewrites source lines to make an excerpt pass.
+
+This policy preserves focused code fidelity while failing closed on high-confidence
+secret evidence. A reviewer can approve or omit an ambiguous lower-confidence excerpt;
+the package records that outcome.
 
 The pipeline does not fetch, capture, upload, attach, publish, or mutate media unless
 the host exposes that exact capability and the user approves that exact content and
@@ -359,30 +398,53 @@ evidence.
 
 The package validator checks:
 
-1. every relevant canonical candidate resolves to exactly one included exhibit or
+1. every raw inventory item reconciles one-to-one with a prepared candidate carrying
+   identical type, source provenance, and observed locator/reference;
+2. every relevant canonical candidate resolves to exactly one included exhibit or
    omission;
-2. every duplicate alias resolves to its canonical candidate;
-3. candidate, exhibit, omission, source, and claim IDs are unique in their namespaces;
-4. every source and claim reference exists;
-5. included exhibit type matches candidate type;
-6. every image has a resolvable non-base64 reference, nonempty alt text and caption,
-   provenance fields as supplied, limitations, and `privacy_state: safe`;
-7. every code exhibit has a language, nonempty focused excerpt, source locator, and no
+3. every duplicate alias resolves to its canonical candidate;
+4. candidate, exhibit, omission, source, and claim IDs are unique in their namespaces;
+5. every source and claim reference exists;
+6. included exhibit type matches candidate type;
+7. every image reference is an exact member of the raw inventory, is resolvable and
+   non-base64, has nonempty alt text and caption, preserves supplied provenance and
+   limitations, and carries a matching human/host `safe` attestation;
+8. every code locator, range, permalink, and SHA matches the raw acquired inventory
+   exactly; plausible syntax is insufficient;
+9. every code exhibit has a language, nonempty focused excerpt, source locator, and no
    invented SHA or permalink;
-8. omission reasons belong to the closed enum and match observed availability, privacy,
-   and materiality state;
-9. `redundant` and `irrelevant` never cover a candidate recorded as materially
+10. omission reasons belong to the closed enum and match observed availability,
+   privacy, and materiality state;
+11. `redundant` and `irrelevant` never cover a candidate recorded as materially
    supporting a retained claim;
-10. local image paths, base64 payloads, missing captions, and unreviewed images never
+12. local image paths, base64 payloads, missing captions, and unreviewed images never
     render;
-11. the dossier preserves the four top-level section contract and nests exhibits under
+13. the dossier preserves the four top-level section contract and nests exhibits under
     Evidence ledger;
-12. the package's exhibit delivery state matches its included and omitted candidates.
+14. the package's exhibit delivery state matches its included and omitted candidates.
 
 The validator can prove structure, coverage accounting, and referential integrity. It
 cannot prove that an image or excerpt semantically supports a claim, that a caption is
 the best explanation, or that the smallest complete set was chosen. The independent
 critic and human reviewer retain those judgments.
+
+### Context schema versioning
+
+Evidence exhibits require `schema_version: 2`. Version 2:
+
+- keeps the v1 human-context fields;
+- requires a stable unique `claim_id` on every claim;
+- adds the independent `evidence_inventory`;
+- adds prepared candidates, included image/code exhibits, typed omissions, duplicate
+  aliases, privacy attestations, and delivery status;
+- uses discriminated `image` and `code_excerpt` item shapes with
+  `additionalProperties: false`.
+
+Validation branches on `schema_version`. Version 1 remains accepted for backward
+compatibility and retains its current limits: it cannot represent exhibits, validate
+claim linkage, or prove candidate coverage. A v1 artifact never receives an
+exhibit-coverage claim. Producers must emit v2 when any raw attachment, explicit code
+locator, exhibit, or omission exists.
 
 ## Tests and evaluation
 
@@ -406,11 +468,20 @@ Assertions:
 - the dossier includes focused Ruby excerpts under `### Focused source excerpts`;
 - the human issue body remains concise and standalone;
 - omitting a relevant screenshot or mechanism excerpt without an omission record fails;
+- deleting a raw-bundle screenshot or explicit code locator from the prepared candidate
+  list fails even if the draft's self-authored list appears internally complete;
 - a privacy-unknown image is blocked from inclusion and records `privacy_blocked`;
+- a human/host-attested safe image follows the inclusion path; a model-only assertion
+  does not;
 - a local image without approved host delivery records `unsupported_host_reference`
   and produces an honest degraded package;
 - exact duplicate candidates coalesce while preserving source and claim coverage;
+- image deduplication is tested only for identical raw references or host-supplied
+  hashes; no perceptual deduplication is claimed;
 - distinct exhibits remain when they support different material claims;
+- a plausible but unsupplied locator fails provenance validation;
+- legitimate Ruby assignment names receive visible code-review treatment rather than
+  silent source rewriting;
 - no renderer invents a locator, line range, SHA, permalink, alt text, or caption.
 
 ### PR and UI case
