@@ -814,5 +814,260 @@ class AliasMergePrivacyTests(unittest.TestCase):
         self.assertIn("sensitive_assignment_review", selection.candidates[0].scan_codes)
 
 
+class CandidateExcerptSerializationTests(unittest.TestCase):
+    """Covers the final re-review Critical finding: `selection_to_dict` must
+    never serialize a code candidate's raw `excerpt` at the
+    prepared-candidate-persistence layer — only metadata and a content hash.
+    A *safe, included* `CodeExcerptExhibit` is the one place the acquired
+    excerpt may still appear.
+    """
+
+    _SECRET = "ghp_" + ("c" * 36)
+
+    def test_privacy_blocked_credential_excerpt_never_appears_in_serialized_output(self):
+        excerpt = 'token = "{0}"'.format(self._SECRET)
+        _, codes = humanize_runtime.scan_code_excerpt(excerpt)
+        self.assertIn("protected_value_excluded", codes)
+        candidate = safe_code(excerpt=excerpt, privacy_state="blocked", scan_codes=codes)
+        selection = exhibits.select_exhibits((candidate,))
+        payload = exhibits.selection_to_dict(selection)
+        import json
+
+        serialized = json.dumps(payload)
+        self.assertNotIn(self._SECRET, serialized)
+        # Coverage must remain intact: the candidate and its omission are
+        # still both present, just without the raw excerpt text.
+        self.assertEqual(len(payload["candidates"]), 1)
+        self.assertEqual(len(payload["omissions"]), 1)
+        self.assertEqual(payload["omissions"][0]["reason"], "privacy_blocked")
+        self.assertNotIn("excerpt", payload["candidates"][0])
+        self.assertIn("excerpt_sha256", payload["candidates"][0])
+        self.assertIsNotNone(payload["candidates"][0]["excerpt_sha256"])
+
+    def test_safe_code_candidate_entry_also_omits_raw_excerpt(self):
+        # Prepared-candidate persistence carries metadata/hash only
+        # regardless of privacy state; only the *exhibit* for a safe,
+        # included candidate may carry the acquired excerpt.
+        selection = exhibits.select_exhibits((safe_code(),))
+        payload = exhibits.selection_to_dict(selection)
+        self.assertNotIn("excerpt", payload["candidates"][0])
+        self.assertIn("excerpt_sha256", payload["candidates"][0])
+
+    def test_safe_included_code_exhibit_still_carries_acquired_excerpt(self):
+        candidate = safe_code()
+        selection = exhibits.select_exhibits((candidate,))
+        payload = exhibits.selection_to_dict(selection)
+        self.assertEqual(len(payload["code_excerpts"]), 1)
+        self.assertEqual(payload["code_excerpts"][0]["excerpt"], candidate.excerpt)
+
+
+class ReconciliationFullFieldTests(unittest.TestCase):
+    """Covers the final re-review Important finding: `reconcile_inventory`
+    must compare every raw-ground-truth field a mutated/fabricated prepared
+    candidate could otherwise get away with changing — not just
+    locator/reference/provenance. Fields that are draft-authored overrides
+    (`alt_text`, `caption`, `explanation`, `limitations`) are intentionally
+    excluded: they have no raw ground truth to compare against.
+    """
+
+    def test_content_sha256_mutation_on_image_is_reported(self):
+        inventory = raw_inventory(image("RAWIMG050", content_sha256="deadbeef"))
+        prepared = exhibits.prepare_candidates(inventory)
+        tampered = dataclasses.replace(prepared[0], content_sha256="fabricated")
+        findings = exhibits.reconcile_inventory(inventory, (tampered,))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].kind, "content_sha256_mutated")
+        self.assertEqual(findings[0].inventory_id, "RAWIMG050")
+
+    def test_claim_ids_mutation_on_image_is_reported(self):
+        inventory = raw_inventory(image("RAWIMG051"))
+        prepared = exhibits.prepare_candidates(inventory)
+        tampered = dataclasses.replace(prepared[0], claim_ids=("C999",))
+        findings = exhibits.reconcile_inventory(inventory, (tampered,))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].kind, "claim_ids_mutated")
+
+    def test_materiality_mutation_on_image_is_reported(self):
+        inventory = raw_inventory(image("RAWIMG052"))
+        prepared = exhibits.prepare_candidates(inventory)
+        tampered = dataclasses.replace(prepared[0], materiality="nonmaterial")
+        findings = exhibits.reconcile_inventory(inventory, (tampered,))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].kind, "materiality_mutated")
+
+    def test_availability_mutation_on_image_is_reported(self):
+        inventory = raw_inventory(image("RAWIMG053"))
+        prepared = exhibits.prepare_candidates(inventory)
+        tampered = dataclasses.replace(prepared[0], availability="unavailable")
+        findings = exhibits.reconcile_inventory(inventory, (tampered,))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].kind, "availability_mutated")
+
+    def test_source_id_mutation_on_image_is_reported(self):
+        inventory = raw_inventory(image("RAWIMG054"))
+        prepared = exhibits.prepare_candidates(inventory)
+        tampered = dataclasses.replace(prepared[0], source_id="S999")
+        findings = exhibits.reconcile_inventory(inventory, (tampered,))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].kind, "source_id_mutated")
+
+    def test_origin_mutation_on_image_is_reported(self):
+        inventory = raw_inventory(image("RAWIMG055"))
+        prepared = exhibits.prepare_candidates(inventory)
+        tampered = dataclasses.replace(prepared[0], origin="acquired")
+        findings = exhibits.reconcile_inventory(inventory, (tampered,))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].kind, "origin_mutated")
+
+    def test_fabricated_code_excerpt_is_reported(self):
+        inventory = raw_inventory(code("RAWCODE050"))
+        prepared = exhibits.prepare_candidates(inventory)
+        tampered = dataclasses.replace(prepared[0], excerpt="root.destroy_all!")
+        findings = exhibits.reconcile_inventory(inventory, (tampered,))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].kind, "excerpt_mutated")
+        self.assertEqual(findings[0].inventory_id, "RAWCODE050")
+
+    def test_content_sha256_mutation_on_code_is_reported(self):
+        inventory = raw_inventory(code("RAWCODE051", content_sha256="deadbeef"))
+        prepared = exhibits.prepare_candidates(inventory)
+        tampered = dataclasses.replace(prepared[0], content_sha256="fabricated")
+        findings = exhibits.reconcile_inventory(inventory, (tampered,))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].kind, "content_sha256_mutated")
+
+    def test_language_mutation_on_code_is_reported(self):
+        inventory = raw_inventory(code("RAWCODE052"))
+        prepared = exhibits.prepare_candidates(inventory)
+        tampered = dataclasses.replace(prepared[0], language="python")
+        findings = exhibits.reconcile_inventory(inventory, (tampered,))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].kind, "language_mutated")
+
+    def test_head_sha_mutation_on_code_is_reported(self):
+        inventory = raw_inventory(code("RAWCODE053"))
+        prepared = exhibits.prepare_candidates(inventory)
+        tampered = dataclasses.replace(prepared[0], head_sha="fabricatedsha")
+        findings = exhibits.reconcile_inventory(inventory, (tampered,))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].kind, "head_sha_mutated")
+
+    def test_claim_ids_mutation_on_code_is_reported(self):
+        inventory = raw_inventory(code("RAWCODE054"))
+        prepared = exhibits.prepare_candidates(inventory)
+        tampered = dataclasses.replace(prepared[0], claim_ids=("C999",))
+        findings = exhibits.reconcile_inventory(inventory, (tampered,))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].kind, "claim_ids_mutated")
+
+    def test_materiality_mutation_on_code_is_reported(self):
+        inventory = raw_inventory(code("RAWCODE055"))
+        prepared = exhibits.prepare_candidates(inventory)
+        tampered = dataclasses.replace(prepared[0], materiality="nonmaterial")
+        findings = exhibits.reconcile_inventory(inventory, (tampered,))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].kind, "materiality_mutated")
+
+    def test_availability_mutation_on_code_is_reported(self):
+        inventory = raw_inventory(code("RAWCODE056"))
+        prepared = exhibits.prepare_candidates(inventory)
+        tampered = dataclasses.replace(prepared[0], availability="unavailable")
+        findings = exhibits.reconcile_inventory(inventory, (tampered,))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].kind, "availability_mutated")
+
+    def test_source_id_mutation_on_code_is_reported(self):
+        inventory = raw_inventory(code("RAWCODE057"))
+        prepared = exhibits.prepare_candidates(inventory)
+        tampered = dataclasses.replace(prepared[0], source_id="S999")
+        findings = exhibits.reconcile_inventory(inventory, (tampered,))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].kind, "source_id_mutated")
+
+    def test_origin_mutation_on_code_is_reported(self):
+        inventory = raw_inventory(code("RAWCODE058"))
+        prepared = exhibits.prepare_candidates(inventory)
+        tampered = dataclasses.replace(prepared[0], origin="supplied")
+        findings = exhibits.reconcile_inventory(inventory, (tampered,))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].kind, "origin_mutated")
+
+    def test_draft_authored_alt_text_and_caption_are_not_treated_as_mutations(self):
+        # `alt_text`/`caption` are draft-authored overrides with no raw
+        # ground truth to compare against; reconciliation must not invent a
+        # false "mutation" finding for them.
+        inventory = raw_inventory(image("RAWIMG056"))
+        prepared = exhibits.prepare_candidates(inventory)
+        annotated = dataclasses.replace(
+            prepared[0], alt_text="a human-authored description", caption="a caption"
+        )
+        findings = exhibits.reconcile_inventory(inventory, (annotated,))
+        self.assertEqual(findings, ())
+
+    def test_draft_authored_explanation_is_not_treated_as_a_mutation(self):
+        inventory = raw_inventory(code("RAWCODE059"))
+        prepared = exhibits.prepare_candidates(inventory)
+        annotated = dataclasses.replace(
+            prepared[0], explanation="a human-authored explanation of this excerpt"
+        )
+        findings = exhibits.reconcile_inventory(inventory, (annotated,))
+        self.assertEqual(findings, ())
+
+    def test_multiple_mutated_fields_are_each_reported(self):
+        inventory = raw_inventory(code("RAWCODE060"))
+        prepared = exhibits.prepare_candidates(inventory)
+        tampered = dataclasses.replace(
+            prepared[0], excerpt="fabricated line", language="python"
+        )
+        findings = exhibits.reconcile_inventory(inventory, (tampered,))
+        kinds = tuple(finding.kind for finding in findings)
+        self.assertIn("excerpt_mutated", kinds)
+        self.assertIn("language_mutated", kinds)
+        self.assertEqual(len(findings), 2)
+
+
+class PrivacyBeforeMaterialityTests(unittest.TestCase):
+    """Covers the coupled safety minor: privacy must be evaluated before
+    nonmateriality, so protected content can never be reported as merely
+    `irrelevant` inside an otherwise `complete` package.
+    """
+
+    def test_privacy_blocked_nonmaterial_image_is_privacy_blocked_not_irrelevant(self):
+        candidate = dataclasses.replace(
+            safe_image(materiality="nonmaterial"),
+            privacy_state="blocked",
+            privacy_attestation=None,
+        )
+        selection = exhibits.select_exhibits((candidate,))
+        self.assertEqual(selection.images, ())
+        self.assertEqual(selection.omissions[0].reason, "privacy_blocked")
+        self.assertEqual(selection.delivery_status, "degraded")
+
+    def test_privacy_unknown_nonmaterial_image_is_privacy_blocked_not_irrelevant(self):
+        candidate = dataclasses.replace(
+            safe_image(materiality="nonmaterial"),
+            privacy_state="unknown",
+            privacy_attestation=None,
+        )
+        selection = exhibits.select_exhibits((candidate,))
+        self.assertEqual(selection.omissions[0].reason, "privacy_blocked")
+        self.assertEqual(selection.delivery_status, "degraded")
+
+    def test_privacy_blocked_nonmaterial_code_is_privacy_blocked_not_irrelevant(self):
+        candidate = safe_code(materiality="nonmaterial", privacy_state="blocked")
+        selection = exhibits.select_exhibits((candidate,))
+        self.assertEqual(selection.code_excerpts, ())
+        self.assertEqual(selection.omissions[0].reason, "privacy_blocked")
+        self.assertEqual(selection.delivery_status, "degraded")
+
+    def test_safe_nonmaterial_candidates_are_still_irrelevant_and_complete(self):
+        # The reorder must not disturb the existing, already-safe path: a
+        # nonmaterial candidate with no privacy problem is still `irrelevant`
+        # and the package is still `complete`.
+        selection = exhibits.select_exhibits((safe_image(materiality="nonmaterial"),))
+        self.assertEqual(selection.omissions[0].reason, "irrelevant")
+        self.assertEqual(selection.delivery_status, "complete")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -29,6 +29,7 @@ from __future__ import annotations
 from dataclasses import dataclass, fields, replace
 from typing import Sequence
 from urllib.parse import urlsplit, urlunsplit
+import hashlib
 import re
 
 from humanize_common.humanize_runtime import CODE_REVIEW_CODES, scan_and_redact, scan_code_excerpt
@@ -55,6 +56,15 @@ RECONCILIATION_FINDING_KINDS = (
     "locator_mutated",
     "reference_mutated",
     "provenance_mutated",
+    "content_sha256_mutated",
+    "claim_ids_mutated",
+    "materiality_mutated",
+    "availability_mutated",
+    "source_id_mutated",
+    "origin_mutated",
+    "language_mutated",
+    "head_sha_mutated",
+    "excerpt_mutated",
 )
 
 # Omission reasons that mean "material evidence could not be delivered", as
@@ -321,6 +331,18 @@ class ReconciliationFinding:
     candidate whose `locator`, image `reference`, or image `provenance` no
     longer matches what deriving it fresh from the matching raw item would
     produce (`locator_mutated`, `reference_mutated`, `provenance_mutated`).
+
+    Final re-review Important finding: the same treatment extends to every
+    other raw-grounded field, so a fabricated or mutated `content_sha256`,
+    `claim_ids`, `materiality`, `availability`, `source_id`, or `origin`
+    (both candidate types), or a fabricated/mutated `language`, `head_sha`,
+    or acquired `excerpt` (code excerpts only) is reported too
+    (`content_sha256_mutated`, `claim_ids_mutated`, `materiality_mutated`,
+    `availability_mutated`, `source_id_mutated`, `origin_mutated`,
+    `language_mutated`, `head_sha_mutated`, `excerpt_mutated`). Fields a
+    draft is expected to author — `alt_text`, `caption`, `explanation`,
+    `limitations` — are deliberately never compared here: they have no raw
+    ground truth to be held to.
     """
 
     kind: str  # RECONCILIATION_FINDING_KINDS
@@ -331,6 +353,27 @@ class ReconciliationFinding:
         _validate_member("ReconciliationFinding.kind", self.kind, RECONCILIATION_FINDING_KINDS)
 
 
+def _append_mutation_finding(
+    findings: list, kind: str, inventory_id: str, candidate_value, expected_value, field_label: str
+) -> None:
+    """Append one `ReconciliationFinding` if a raw-grounded field diverged.
+
+    Only used for fields `ImageCandidate.from_raw`/`CodeExcerptCandidate.from_raw`
+    derive deterministically from the matching raw item, with no
+    draft-authored override parameter involved (`alt_text`, `caption`,
+    `explanation`, and `limitations` are excluded for exactly that reason —
+    see `reconcile_inventory`'s docstring).
+    """
+    if candidate_value != expected_value:
+        findings.append(
+            ReconciliationFinding(
+                kind,
+                inventory_id,
+                "prepared {0} does not match the raw inventory item's {0}".format(field_label),
+            )
+        )
+
+
 def reconcile_inventory(inventory: RawEvidenceInventory, prepared: Sequence) -> tuple:
     """Prove full one-to-one reconciliation between raw inventory and prepared candidates.
 
@@ -339,15 +382,27 @@ def reconcile_inventory(inventory: RawEvidenceInventory, prepared: Sequence) -> 
     prepared-candidate list can look internally complete while still missing
     a raw screenshot or code locator, carrying an item that never existed in
     the raw inventory, carrying the same raw item twice, or carrying a raw
-    item whose type, locator, reference, or provenance was silently changed
-    along the way. This function checks the mapping against the raw
-    inventory itself, not against the draft's own bookkeeping, and returns
-    every one of those divergences as a typed `ReconciliationFinding` — never
-    only "missing". Findings are returned in raw-inventory enumeration order
-    (images, then code excerpts) for `missing`/mutation findings, followed by
-    `duplicate_prepared_id` findings in first-seen order and `extra` findings
-    in prepared-list encounter order, for deterministic reporting. An empty
-    return value is the only "everything reconciles" result.
+    item whose fields were silently changed along the way. This function
+    checks the mapping against the raw inventory itself, not against the
+    draft's own bookkeeping, and returns every one of those divergences as a
+    typed `ReconciliationFinding` — never only "missing". Findings are
+    returned in raw-inventory enumeration order (images, then code excerpts)
+    for `missing`/mutation findings, followed by `duplicate_prepared_id`
+    findings in first-seen order and `extra` findings in prepared-list
+    encounter order, for deterministic reporting. An empty return value is
+    the only "everything reconciles" result.
+
+    Final re-review Important finding: every raw-ground-truth field a
+    fabricated or mutated candidate could otherwise get away with changing
+    is compared, not just `locator`/`reference`/`provenance` — for images:
+    `content_sha256`, `claim_ids`, `materiality`, `availability`,
+    `source_id`, `origin`; for code excerpts, those same fields plus
+    `language`, `head_sha`, and the acquired `excerpt` itself (so a
+    fabricated or altered excerpt is caught, not only a fabricated locator).
+    Only fields `from_raw` derives with no draft-authored override
+    parameter are compared this way: `alt_text`, `caption`, `explanation`,
+    and `limitations` are deliberately excluded, since a draft is expected
+    to author them and there is no raw ground truth to hold them to.
     """
     raw_kind_by_id = {}
     raw_by_id = {}
@@ -400,40 +455,75 @@ def reconcile_inventory(inventory: RawEvidenceInventory, prepared: Sequence) -> 
         raw = raw_by_id[inventory_id]
         if expected_kind == "image":
             expected = ImageCandidate.from_raw(raw, candidate_id=candidate.candidate_id)
-            if candidate.locator != expected.locator:
-                findings.append(
-                    ReconciliationFinding(
-                        "locator_mutated",
-                        inventory_id,
-                        "prepared locator does not match the raw inventory item's locator",
-                    )
-                )
-            if candidate.reference != expected.reference:
-                findings.append(
-                    ReconciliationFinding(
-                        "reference_mutated",
-                        inventory_id,
-                        "prepared reference does not match the raw inventory item's reference",
-                    )
-                )
-            if candidate.provenance != expected.provenance:
-                findings.append(
-                    ReconciliationFinding(
-                        "provenance_mutated",
-                        inventory_id,
-                        "prepared provenance does not match the raw inventory item's provenance",
-                    )
-                )
+            _append_mutation_finding(
+                findings, "locator_mutated", inventory_id, candidate.locator, expected.locator, "locator"
+            )
+            _append_mutation_finding(
+                findings,
+                "reference_mutated",
+                inventory_id,
+                candidate.reference,
+                expected.reference,
+                "reference",
+            )
+            _append_mutation_finding(
+                findings,
+                "provenance_mutated",
+                inventory_id,
+                candidate.provenance,
+                expected.provenance,
+                "provenance",
+            )
         else:
             expected = CodeExcerptCandidate.from_raw(raw, candidate_id=candidate.candidate_id)
-            if candidate.locator != expected.locator:
-                findings.append(
-                    ReconciliationFinding(
-                        "locator_mutated",
-                        inventory_id,
-                        "prepared locator does not match the raw inventory item's locator",
-                    )
-                )
+            _append_mutation_finding(
+                findings, "locator_mutated", inventory_id, candidate.locator, expected.locator, "locator"
+            )
+            _append_mutation_finding(
+                findings, "language_mutated", inventory_id, candidate.language, expected.language, "language"
+            )
+            _append_mutation_finding(
+                findings, "head_sha_mutated", inventory_id, candidate.head_sha, expected.head_sha, "head_sha"
+            )
+            _append_mutation_finding(
+                findings, "excerpt_mutated", inventory_id, candidate.excerpt, expected.excerpt, "excerpt"
+            )
+        # Common to both candidate types: raw-grounded fields with no
+        # draft-authored override, so a fabricated or mutated value on
+        # either candidate type can never pass reconciliation clean.
+        _append_mutation_finding(
+            findings,
+            "content_sha256_mutated",
+            inventory_id,
+            candidate.content_sha256,
+            expected.content_sha256,
+            "content_sha256",
+        )
+        _append_mutation_finding(
+            findings, "claim_ids_mutated", inventory_id, candidate.claim_ids, expected.claim_ids, "claim_ids"
+        )
+        _append_mutation_finding(
+            findings,
+            "materiality_mutated",
+            inventory_id,
+            candidate.materiality,
+            expected.materiality,
+            "materiality",
+        )
+        _append_mutation_finding(
+            findings,
+            "availability_mutated",
+            inventory_id,
+            candidate.availability,
+            expected.availability,
+            "availability",
+        )
+        _append_mutation_finding(
+            findings, "source_id_mutated", inventory_id, candidate.source_id, expected.source_id, "source_id"
+        )
+        _append_mutation_finding(
+            findings, "origin_mutated", inventory_id, candidate.origin, expected.origin, "origin"
+        )
 
     for inventory_id in duplicate_ids:
         findings.append(
@@ -1053,10 +1143,16 @@ def _classify_image(candidate: ImageCandidate) -> "tuple[bool, object, object]":
             "image candidate {0!r} has undetermined materiality; resolve it to "
             "material or nonmaterial before selection".format(candidate.candidate_id)
         )
-    if candidate.materiality == "nonmaterial":
-        return False, "irrelevant", "the image does not add material support to any retained claim"
+    # Coupled safety minor: privacy is evaluated before nonmateriality.
+    # Protected content must never be reported as merely `irrelevant` (a
+    # deliberate, non-privacy-related omission reason folded into a
+    # `complete` package) — a `privacy_blocked` finding always takes
+    # precedence, regardless of whether the candidate also happens to be
+    # nonmaterial, and always yields a `degraded` delivery status.
     if not _attestation_confirms_safe(candidate):
         return False, "privacy_blocked", _image_privacy_detail(candidate)
+    if candidate.materiality == "nonmaterial":
+        return False, "irrelevant", "the image does not add material support to any retained claim"
     if not _is_supported_image_reference(candidate.reference):
         return (
             False,
@@ -1105,17 +1201,21 @@ def _classify_code(candidate: CodeExcerptCandidate) -> "tuple[bool, object, obje
             "code excerpt candidate {0!r} has undetermined materiality; resolve it "
             "to material or nonmaterial before selection".format(candidate.candidate_id)
         )
-    if candidate.materiality == "nonmaterial":
-        return (
-            False,
-            "irrelevant",
-            "the excerpt does not add material support to any retained claim",
-        )
+    # Coupled safety minor: privacy is evaluated before nonmateriality, for
+    # the same reason as `_classify_image` — a `privacy_blocked` excerpt must
+    # never be reported as merely `irrelevant` just because it also happens
+    # to be nonmaterial.
     if candidate.privacy_state != "safe":
         return (
             False,
             "privacy_blocked",
             _code_privacy_detail(candidate),
+        )
+    if candidate.materiality == "nonmaterial":
+        return (
+            False,
+            "irrelevant",
+            "the excerpt does not add material support to any retained claim",
         )
     if not candidate.excerpt:
         return (
@@ -1241,8 +1341,35 @@ def select_exhibits(candidates: Sequence, *, ids: object = None) -> ExhibitSelec
 
 # --- Serialization -----------------------------------------------------------
 
+# Final re-review Critical finding: prepared-candidate persistence (the
+# `candidates` entry in a serialized `ExhibitSelection`) must never carry a
+# code candidate's raw `excerpt` text — not even when `privacy_state` is
+# `safe`. Only a safe, *included* `CodeExcerptExhibit` may carry the
+# acquired excerpt; the candidate-persistence layer gets metadata and a
+# content hash only, so a high-confidence credential caught by
+# `scan_code_excerpt` (which deliberately never rewrites the excerpt it
+# blocks) can never leak through `selection_to_dict`.
+
+
+def _excerpt_content_sha256(excerpt: object) -> object:
+    if not isinstance(excerpt, str) or not excerpt:
+        return None
+    return hashlib.sha256(excerpt.encode("utf-8")).hexdigest()
+
+
+def _code_excerpt_candidate_to_jsonable(candidate: "CodeExcerptCandidate") -> dict:
+    result = {}
+    for field in fields(candidate):
+        if field.name == "excerpt":
+            continue
+        result[field.name] = _to_jsonable(getattr(candidate, field.name))
+    result["excerpt_sha256"] = _excerpt_content_sha256(candidate.excerpt)
+    return result
+
 
 def _to_jsonable(value):
+    if isinstance(value, CodeExcerptCandidate):
+        return _code_excerpt_candidate_to_jsonable(value)
     if is_dataclass_instance(value):
         return {field.name: _to_jsonable(getattr(value, field.name)) for field in fields(value)}
     if isinstance(value, (tuple, list)):
@@ -1263,5 +1390,11 @@ def selection_to_dict(selection: ExhibitSelection) -> dict:
     is converted recursively; tuples become lists so the result round-trips
     through `json.dumps` unchanged. This is the shape Task 3's context
     integration and coverage validator consume.
+
+    A `CodeExcerptCandidate` is the one exception to plain field-by-field
+    conversion: its raw `excerpt` is never included at this layer (see
+    `_code_excerpt_candidate_to_jsonable`); only the corresponding
+    `CodeExcerptExhibit` — built only for a safe, included candidate — may
+    carry the acquired excerpt text.
     """
     return _to_jsonable(selection)
