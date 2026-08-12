@@ -133,9 +133,32 @@ python3 -m unittest tests.test_benchmark_definition -v
 python3 -m unittest tests.test_score_benchmark -v
 ```
 
+Run the whole suite before proposing a change. It is stdlib-only and needs no setup:
+
+```bash
+cd pr-readability-skill
+python3 -m unittest discover -s tests -p 'test_*.py'
+```
+
+That is 674 tests and takes about a minute. `python3 scripts/benchmark_contract.py` runs the fixture and digest contract on its own and prints a one-line summary.
+
 The pre-hardening v2 skills won 12 of 14 blinded comparisons under the primary pass of 14 independent per-case scorers (an earlier single-scorer pass gave 9 of 14; the difference is how strictly a bare `PASS` line was gated), returned validator `PASS` on 14 of 14 bodies and titles, and had a median body about 4.8× shorter than v1. The benchmark also exposed a defect: every v2 draft reported a bare `PASS` without the required evidence. The skills and harness were hardened, and the affected-case recheck succeeded; a full hardened benchmark rerun remains the pending confirmatory step. See [`evals/results/BENCHMARK.md`](./evals/results/BENCHMARK.md).
 
 That benchmark covers `humanize-issue` and `humanize-pr` only. `humanize-explanation`, `humanize-comment`, and `humanize-review` have never been benchmarked: their fixtures are registered in `scripts/benchmark_contract.py` and pinned in `evals/manifest.json`, and their extension hard gates are declared in `evals/rubric.json`, but no run has scored their output. The frozen scored set stays `issue_pr`, so registering a sibling suite cannot silently widen it.
+
+### Adding a benchmark suite
+
+Fixtures live in suites so one skill's adversarial strings cannot leak into another's corpus. Adding a suite touches several files, and skipping any of them fails the contract:
+
+1. Add a `Suite(...)` entry to `SUITES` in [`scripts/benchmark_contract.py`](./scripts/benchmark_contract.py): its `case_files`, its own `directory` under `evals/sibling-cases/`, the single `injection_case` and single `protected_case` that are allowed to carry adversarial values, any `extra_fields`, and the `skill_docs` to pin.
+2. Write the fixtures. Every fixture must be pure ASCII, must set `author_prompt` to the corpus literal `Draft only. Do not publish.`, must carry both a `coverage` and an `actionability` required element, and must use canary values that appear nowhere else in the corpus.
+3. Mirror the new rows into `CASE_MAPPING` in both `scripts/benchmark_contract.py` and [`tests/test_benchmark_definition.py`](./tests/test_benchmark_definition.py).
+4. Add the skill's extension hard gates to [`evals/rubric.json`](./evals/rubric.json) under a new `extension_hard_gates` key. Gate ids must be unique across all skills.
+5. Run `python3 scripts/refresh_manifest_digests.py`, then `python3 scripts/benchmark_contract.py`.
+
+Leave `SCORED_SUITE` alone. It pins the frozen scored benchmark to `issue_pr`, and widening it would silently change what an existing result means.
+
+The manifest is self-referential: it pins the bytes of `benchmark_contract.py` itself. Any edit to that script, or to any pinned fixture or skill file, needs `python3 scripts/refresh_manifest_digests.py` before the contract will pass. Contract failures name the missing or unexpected entries and say when to rerun that command.
 
 ## Migration from v1
 
@@ -162,6 +185,7 @@ The earlier blended prompt, YAML context format, validator, and demos are frozen
 | [`policy/policy.example.json`](./policy/policy.example.json) | Example scanner policy |
 | [`evals/results/BENCHMARK.md`](./evals/results/BENCHMARK.md) | Development benchmark results and limits |
 | [`scripts/benchmark_contract.py`](./scripts/benchmark_contract.py) | Suite registry, fixture isolation checks, and manifest digest verification |
+| [`scripts/refresh_manifest_digests.py`](./scripts/refresh_manifest_digests.py) | Regenerates manifest digests; rerun after editing any pinned file or the contract itself |
 | [`evals/rubric.json`](./evals/rubric.json) | Shared quality dimensions plus per-skill extension hard gates |
 | [`evals/manifest.json`](./evals/manifest.json) | SHA-256 pins for every fixture and skill file, with a stale-result reason |
 | [`../.github/skills/`](../.github/skills/) | The five installed skills, each with its own `references/` folder |

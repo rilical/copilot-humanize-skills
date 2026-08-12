@@ -103,11 +103,13 @@ class TestSkillFrontmatter(unittest.TestCase):
 
     def test_description_distinguishes_comment_from_other_artifacts(self):
         text = _normalized(SKILL_MD)
-        # Trigger: reply inside an existing thread ...
+        # Trigger: a reply inside an existing thread, including a file/line
+        # review thread. Excluding those threads contradicted the skill body,
+        # which routes a single review-thread reply here.
         self.assertIn("reply inside an existing", text)
-        # ... explicitly NOT any of: new issue/PR body, line review comment, explanation
-        self.assertIn("not for a new issue or PR body", text)
         self.assertIn("file/line review comment", text)
+        # ... explicitly NOT any of: new issue/PR body, review digest, explanation
+        self.assertIn("not for a new issue or PR body", text)
         self.assertIn("free-form explanation", text)
 
 

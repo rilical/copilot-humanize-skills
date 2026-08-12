@@ -157,6 +157,7 @@
       }
     ]
   },
+  "extension_hard_gates_status": "Not scored today. The only scored suite is issue_pr, and its scoring form carries slots for the five base hard_gates only. These extension gates are a written contract for the sibling suites, which have never been benchmarked; a future run that scores them must add matching form slots and filter this rubric to the suite under test.",
   "scoring": {
     "dimension_score_range": [
       0,

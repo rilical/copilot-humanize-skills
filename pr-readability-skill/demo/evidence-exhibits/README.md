@@ -42,10 +42,14 @@ python3 pr-readability-skill/scripts/validate_draft.py --kind issue \
   --title-file pr-readability-skill/demo/evidence-exhibits/issue-title.txt \
   --body pr-readability-skill/demo/evidence-exhibits/issue-body.md \
   --policy pr-readability-skill/policy/policy.example.json \
-  --context pr-readability-skill/demo/evidence-exhibits/context.artifact.json
+  --context pr-readability-skill/demo/evidence-exhibits/context.artifact.json \
+  --dossier pr-readability-skill/demo/evidence-exhibits/dossier.md
 ```
 
-Expect `PASS` and exit `0`. The validator reconciles `evidence_exhibits` against
+Expect `PASS` and exit `0`. Without `--dossier` the dossier structure check does
+not run and the validator returns `REVIEW`, which is the correct answer to an
+unchecked package rather than a failure of this demo.
+The validator reconciles `evidence_exhibits` against
 `evidence_inventory` before it will say that: drop one omission, relabel a reason, or
 invent a locator, and the package blocks.
 

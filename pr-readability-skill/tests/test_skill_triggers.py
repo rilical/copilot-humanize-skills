@@ -124,5 +124,39 @@ class TriggerDisambiguationTests(unittest.TestCase):
         self.assertIn("never been benchmarked", readme.lower())
 
 
+class DescriptionAgreesWithBodyTests(unittest.TestCase):
+    """A skill's frontmatter is the only thing read at selection time.
+
+    Copilot picks a skill from the description alone. If the description
+    excludes a case the body then claims, the wrong skill loads and the body
+    is never consulted.
+    """
+
+    def test_comment_description_does_not_exclude_what_its_body_claims(self):
+        """The body routes a single review-thread reply here, so the
+        description must not push that case away.
+
+        Checking that the phrase is merely absent is not enough: it has to
+        appear on the inclusive side of the em dash, before the "not for ..."
+        exclusions begin.
+        """
+        description = frontmatter_description("humanize-comment")
+        body = (SKILLS_ROOT / "humanize-comment" / "SKILL.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("stays here", body)
+        included, _, excluded = description.partition("\u2014")
+        self.assertIn("file/line review comment", included)
+        self.assertNotIn("file/line review comment", excluded)
+
+    def test_comment_description_covers_replying_in_a_review_thread(self):
+        description = frontmatter_description("humanize-comment").lower()
+        self.assertIn("review", description)
+        self.assertIn("thread", description)
+
+    def test_comment_still_defers_writing_a_whole_review(self):
+        description = frontmatter_description("humanize-comment").lower()
+        self.assertIn("humanize-review", description)
+
 if __name__ == "__main__":
     unittest.main()

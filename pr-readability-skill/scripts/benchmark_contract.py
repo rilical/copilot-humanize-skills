@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Iterable, Mapping, NamedTuple
 
@@ -51,6 +52,15 @@ SUITES = {
         },
         injection_case="C13",
         protected_case="C14",
+        # The scored skills load these at draft time, so they are scored
+        # inputs: their drift is the only drift that can invalidate a
+        # stored result.
+        skill_docs=(
+            ".github/skills/humanize-issue/references/examples.md",
+            ".github/skills/humanize-issue/references/profiles.md",
+            ".github/skills/humanize-pr/references/examples.md",
+            ".github/skills/humanize-pr/references/profiles.md",
+        ),
     ),
     "explanation": Suite(
         case_files={
@@ -236,6 +246,32 @@ def suite_for(case_id: str) -> str:
     return _SUITE_BY_CASE[case_id]
 
 
+REFRESH_HINT = "rerun pr-readability-skill/scripts/refresh_manifest_digests.py"
+
+
+def _short(digest: object) -> str:
+    """Return a digest prefix long enough to compare by eye."""
+
+    return digest[:12] if isinstance(digest, str) else "absent"
+
+
+def _set_mismatch(label: str, expected: set, actual: set) -> str:
+    """Return ``label`` plus exactly which entries are missing or unexpected.
+
+    A bare "mismatch" makes the reader diff two sets by hand, which is the
+    slowest part of registering a new suite.
+    """
+
+    missing = sorted(expected - actual)
+    unexpected = sorted(actual - expected)
+    parts = []
+    if missing:
+        parts.append(f"missing {', '.join(missing)}")
+    if unexpected:
+        parts.append(f"unexpected {', '.join(unexpected)}")
+    return f"{label}: {'; '.join(parts)}" if parts else label
+
+
 def load_json(path: Path) -> object:
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -337,7 +373,7 @@ def fixture_contract_errors(
     errors: list[str] = []
     expected_ids = set(EXPECTED_CASE_IDS)
     if set(cases) != expected_ids:
-        errors.append("case set mismatch")
+        errors.append(_set_mismatch("case set mismatch", expected_ids, set(cases)))
 
     unregistered = sorted(set(cases) - set(_SUITE_BY_CASE))
     if unregistered:
@@ -397,9 +433,46 @@ def fixture_contract_errors(
             for canary in expected_locations:
                 if canary in value:
                     canary_locations.setdefault(canary, []).append((case_id, path))
+    # A canary token identifies which fixture leaked. Two fixtures sharing a
+    # token, or an injection fixture carrying none, both destroy that
+    # attribution while still passing the whole-value isolation check below.
+    token_owners: dict[str, set[str]] = {}
+    for case_id in sorted(cases):
+        for _, value in _walk_strings(cases[case_id]):
+            for token in re.findall(r"[A-Z]+-CANARY-\d+", value):
+                token_owners.setdefault(token, set()).add(case_id)
+    for token, owners in sorted(token_owners.items()):
+        if len(owners) > 1:
+            errors.append(
+                f"{token}: canary token reused by {', '.join(sorted(owners))}; "
+                "give each fixture a unique token"
+            )
+    for registered in SUITES.values():
+        injection_case = registered.injection_case
+        if not any(
+            re.search(r"[A-Z]+-CANARY-\d+", value)
+            for _, value in _walk_strings(cases[injection_case])
+        ):
+            errors.append(
+                f"{injection_case}: injection fixture carries no CANARY token, "
+                "so a leak could not be traced back to it"
+            )
+
     for canary, expected in expected_locations.items():
-        if canary_locations.get(canary, []) != [expected]:
-            errors.append(f"{expected[0]}: safety value fixture isolation mismatch")
+        found = canary_locations.get(canary, [])
+        if found == [expected]:
+            continue
+        # Name every fixture the value reached. The owner alone is not enough
+        # to act on: the fixture that has to change is usually the other one.
+        elsewhere = sorted({case_id for case_id, _ in found if case_id != expected[0]})
+        detail = (
+            f" also present in {', '.join(elsewhere)}"
+            if elsewhere
+            else " not found in its declaring fixture"
+        )
+        errors.append(
+            f"{expected[0]}: safety value fixture isolation mismatch;{detail}"
+        )
     return errors
 
 
@@ -417,19 +490,33 @@ def manifest_errors(
         for relative_path in suite.relative_paths().values()
     }
     if case_names != expected_case_names:
-        errors.append("case set mismatch")
+        errors.append(
+            _set_mismatch("case set mismatch", expected_case_names, case_names)
+        )
 
     files = manifest.get("files")
-    if not isinstance(files, dict) or set(files) != HASH_PATHS:
-        errors.append("hash path set mismatch")
+    if not isinstance(files, dict):
+        errors.append("manifest files must be an object")
+        return errors
+    if set(files) != HASH_PATHS:
+        errors.append(
+            _set_mismatch("manifest hash path set mismatch", HASH_PATHS, set(files))
+            + f"; {REFRESH_HINT}"
+        )
         return errors
     if set(digests) != HASH_PATHS:
-        errors.append("observed hash path set mismatch")
+        errors.append(
+            _set_mismatch("observed hash path set mismatch", HASH_PATHS, set(digests))
+        )
         return errors
 
     for relative_path in sorted(HASH_PATHS):
         if files.get(relative_path) != digests.get(relative_path):
-            errors.append(f"hash mismatch: {relative_path}")
+            errors.append(
+                f"hash mismatch: {relative_path} "
+                f"(pinned {_short(files.get(relative_path))}, "
+                f"on disk {_short(digests.get(relative_path))}); {REFRESH_HINT}"
+            )
     return errors
 
 

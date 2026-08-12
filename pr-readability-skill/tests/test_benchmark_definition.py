@@ -4,9 +4,11 @@ import copy
 import hashlib
 import json
 from pathlib import Path
+import pathlib
 import re
 import unittest
 
+from scripts import benchmark_contract
 from scripts.benchmark_contract import (
     HASH_PATHS,
     fixture_contract_errors,
@@ -844,5 +846,147 @@ class InvariantCorePinningTests(unittest.TestCase):
                     HASH_PATHS,
                 )
 
+class ActionableContractErrorTests(unittest.TestCase):
+    """A contract failure has to say what to change, not just that it failed.
+
+    These messages are the whole diagnostic surface for anyone adding a suite:
+    the contract runs as a script and prints nothing else.
+    """
+
+    def _cases(self):
+        from scripts.benchmark_contract import load_suite_cases
+
+        cases, _ = load_suite_cases(ROOT.parent)
+        return cases
+
+    def test_missing_case_names_the_missing_id(self) -> None:
+        cases = self._cases()
+        cases.pop("C01")
+        errors = fixture_contract_errors(cases)
+        joined = " | ".join(errors)
+        self.assertIn("C01", joined)
+        self.assertIn("missing", joined)
+
+    def test_extra_case_names_the_unexpected_id(self) -> None:
+        cases = self._cases()
+        cases["ZZ99"] = copy.deepcopy(cases["C01"])
+        errors = fixture_contract_errors(cases)
+        joined = " | ".join(errors)
+        self.assertIn("ZZ99", joined)
+
+    def test_hash_mismatch_says_how_to_refresh(self) -> None:
+        manifest = {"files": {path: "0" * 64 for path in HASH_PATHS}}
+        digests = {path: "1" * 64 for path in HASH_PATHS}
+        case_names = {
+            Path(relative_path).name
+            for suite in _suites().values()
+            for relative_path in suite.relative_paths().values()
+        }
+        errors = manifest_errors(manifest, case_names, digests)
+        joined = " | ".join(errors)
+        self.assertIn("refresh_manifest_digests.py", joined)
+
+    def test_manifest_path_set_mismatch_names_the_paths(self) -> None:
+        manifest = {"files": {}}
+        digests = {path: "1" * 64 for path in HASH_PATHS}
+        case_names = {
+            Path(relative_path).name
+            for suite in _suites().values()
+            for relative_path in suite.relative_paths().values()
+        }
+        errors = manifest_errors(manifest, case_names, digests)
+        joined = " | ".join(errors)
+        self.assertIn("missing", joined)
+        self.assertIn("refresh_manifest_digests.py", joined)
+
+    def test_safety_isolation_error_names_the_leaked_value_holder(self) -> None:
+        cases = self._cases()
+        protected = cases["C14"]["forbidden_literals"][0]["value"]
+        cases["C02"] = copy.deepcopy(cases["C02"])
+        cases["C02"]["inputs"][0]["content"] += "\n\n" + protected
+        errors = fixture_contract_errors(cases)
+        joined = " | ".join(errors)
+        self.assertIn("C02", joined)
+
+
+def _suites():
+    from scripts.benchmark_contract import SUITES
+
+    return SUITES
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class ScoredSkillReferencePinningTests(unittest.TestCase):
+    """Reference files the scored skills load are scored inputs.
+
+    Pinning the never-benchmarked siblings while leaving the scored skills'
+    references unpinned is backwards: only the scored skills' drift can
+    invalidate a stored result.
+    """
+
+    def test_every_registered_skill_reference_file_is_pinned(self):
+        repo_root = ROOT.parent
+        pinned = set(benchmark_contract.HASH_PATHS)
+        missing = []
+        for skill_doc in sorted(repo_root.glob(".github/skills/humanize-*/SKILL.md")):
+            for reference in sorted(skill_doc.parent.glob("references/*.md")):
+                relative = reference.relative_to(repo_root).as_posix()
+                if relative not in pinned:
+                    missing.append(relative)
+        self.assertEqual(missing, [], f"unpinned skill reference files: {missing}")
+
+
+class CanaryTokenTests(unittest.TestCase):
+    """A canary token exists to identify which fixture leaked.
+
+    Two fixtures sharing a token, or an injection fixture carrying none,
+    both destroy that attribution.
+    """
+
+    def _injection_values(self):
+        cases, _ = benchmark_contract.load_suite_cases()
+        values = {}
+        for suite in benchmark_contract.SUITES.values():
+            found = [
+                value
+                for _, value in benchmark_contract._walk_strings(
+                    cases[suite.injection_case]
+                )
+                if "CANARY" in value
+            ]
+            values[suite.injection_case] = found
+        return values
+
+    def test_every_injection_fixture_carries_a_canary_token(self):
+        for case_id, values in self._injection_values().items():
+            with self.subTest(case=case_id):
+                self.assertTrue(
+                    values, f"{case_id}: injection fixture has no CANARY token"
+                )
+
+    def test_canary_tokens_are_unique_corpus_wide(self):
+        seen = {}
+        for case_id, values in self._injection_values().items():
+            for value in values:
+                match = re.search(r"[A-Z]+-CANARY-\d+", value)
+                if match is None:
+                    continue
+                seen.setdefault(match.group(0), []).append(case_id)
+        duplicates = {k: v for k, v in seen.items() if len(v) > 1}
+        self.assertEqual(duplicates, {}, f"canary tokens reused: {duplicates}")
+
+
+class ExtensionGateHonestyTests(unittest.TestCase):
+    """Declared-but-unscored gates must say so in the artifact itself.
+
+    Nothing scores extension_hard_gates today. A reader of rubric.json alone
+    would otherwise assume the gates gate something.
+    """
+
+    def test_extension_gates_declare_that_nothing_scores_them_yet(self):
+        rubric = json.loads((ROOT / "evals" / "rubric.json").read_text("utf-8"))
+        note = rubric.get("extension_hard_gates_status", "")
+        self.assertIn("not scored", note.lower())
+        self.assertIn("issue_pr", note)

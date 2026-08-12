@@ -132,6 +132,55 @@ lists it as read-only. The three new skills already state their validation bound
 honestly and always emit the `Not run` line. No validator kind was added, and no
 validator support was claimed for the new artifact types.
 
+### D8 — The branch carries the evidence-exhibits range, not only sibling files
+
+Task 15 says the diff must add no file owned by the `rilical-humanize-evidence-exhibits`
+branch. Measured against the original base `d8b9bb9`, the diff does contain
+`.github/skill-runtime/humanize/humanize_common/{exhibits.py,humanize_runtime.py}`
+and `pr-readability-skill/scripts/validate_draft.py`.
+
+That is deliberate, and it is a deviation worth stating rather than leaving for a
+reader to discover. The evidence branch advanced to `3be583d` after this branch
+was cut, adding hardening to its Authorization-header scanner. Leaving it out
+would have shipped sibling skills on top of a known-weaker safety scan. Merging
+was not permitted, so `3be583d` was cherry-picked. The one conflict was confined
+to the digest block of `evals/manifest.json` and was resolved by keeping this
+branch's superset of pinned paths and regenerating digests.
+
+The rule behind Task 15 is that this branch must not modify evidence-branch
+behavior, and that still holds. Measured against `rilical-humanize-evidence-exhibits`
+rather than against `d8b9bb9`, the diff is sibling-only. A per-file digest
+comparison of `exhibits.py`, `humanize_runtime.py`, `validate_draft.py`, and their
+tests at `3be583d` against this branch shows them byte-identical. The test count
+rose rather than fell when the cherry-pick landed, which is the check that no
+safety behavior was dropped. The pull request stacks on the evidence pull request
+for this reason.
+
+### D9 — Scored skill reference files were unpinned until integration review
+
+`Suite.skill_docs` was introduced for the three new skills, which pinned the
+never-benchmarked siblings while leaving `references/examples.md` and
+`references/profiles.md` for `humanize-issue` and `humanize-pr` unpinned. That
+was backwards: only the scored skills' drift can invalidate a stored result.
+Whole-branch review caught it. The four files are now pinned and a test asserts
+that every reference file under any registered skill appears in `HASH_PATHS`, so
+the next skill cannot repeat the omission. Entry count moved from 64 to 68.
+
+### D10 — One evidence-branch demo README under-invoked its own validator
+
+Running the gates found the evidence-exhibits demo returning `REVIEW`, not the
+`PASS` its README promised. The cause was in the README, not the validator: the
+printed command omitted `--dossier`, so the dossier structure check never ran and
+the validator correctly reported that it had not run. Supplying the flag returns
+`PASS` with zero findings.
+
+The three files involved are byte-identical to `3be583d`, so this was pre-existing
+on the evidence branch rather than introduced here. The fix adds the missing flag
+and states what happens without it. It changes no validator behavior and weakens
+no check; it makes the documented invocation exercise one more check than before.
+`tests/test_demo_commands.py` now extracts the command each demo README prints and
+runs it, so a README that promises a result has to keep earning it.
+
 ## Confirmatory benchmark (issue_pr, 28 cells)
 
 - State: NOT RUN
@@ -141,10 +190,19 @@ validator support was claimed for the new artifact types.
   `validate_draft.py` — there is no generation harness — and no model API
   credential is present in the environment. No cell could be produced, so no
   result is estimated, simulated, or carried over from an earlier run.
-- Precondition that did hold: the fixture corpus is still pinned.
+- Precondition that held at the time: the fixture corpus was pinned.
   `python3 scripts/benchmark_contract.py` printed
   `BENCHMARK CONTRACT OK: 14 fixtures, 19 SHA-256 entries verified`
-  immediately before the attempt, so a future run starts from the same bytes.
+  immediately before the attempt.
+- Correction, recorded at branch tip: the clause "so a future run starts from
+  the same bytes" that originally followed the line above was falsified by this
+  same branch. Commits after that observation registered the three sibling
+  suites and edited both scored `SKILL.md` files, and the scored skills'
+  reference files were later pinned as well. At tip the same command prints
+  `BENCHMARK CONTRACT OK: 44 fixtures, 68 SHA-256 entries verified`. A future
+  run starts from the tip bytes, not the bytes observed at that point. The
+  original observation is kept rather than rewritten, because the standard for
+  this document is what was observed, not what was hoped.
 - Consequence: no effectiveness claim is made for the `issue_pr` suite in this
   cycle, and none is made for any sibling suite. The deterministic contract,
   invariant, and trigger tests are unaffected and continue to gate the sibling
@@ -154,5 +212,24 @@ validator support was claimed for the new artifact types.
 
 ## Task status
 
-Tasks 5, 8, and 11 arrived complete with their own review evidence. Remaining tasks
-are recorded in `.superpowers/sdd/progress.md` as they complete.
+Tasks 5, 8, and 11 arrived complete with their own review evidence, verified
+before being accepted rather than assumed from the commit messages.
+
+`.superpowers/sdd/progress.md` was the working record during execution, but that
+path is excluded from version control, so it does not ship. The durable status is
+inlined here.
+
+| Task | State | Evidence |
+| --- | --- | --- |
+| 1 Ledger and baseline | Done | This document. |
+| 2 Suite-aware contract | Done | `SUITES` registry; `SCORED_SUITE` pins the scored set to `issue_pr`. |
+| 3 Canonical invariant core | Done | Five byte-identical `references/invariants.md`; marked `INVARIANT-CORE v1` blocks in the three new skills; `tests/test_skill_invariants.py`. |
+| 4 Confirmatory benchmark | NOT RUN | Reason recorded above. Never summarized as a pass. |
+| 5 Explanation skill | Done on arrival | Cherry-picked `80f531b`, tests re-run here. |
+| 6, 7 Explanation gates and pins | Done | Extension gates in `evals/rubric.json`; fixtures pinned in `evals/manifest.json`. |
+| 8 Comment skill | Done on arrival | Cherry-picked `508cf08`, tests re-run here. |
+| 9, 10 Comment gates and pins | Done | 11 fixtures, not the planned 10; the extra case covers winner-picking. Deviation D5. |
+| 11 Review skill | Done on arrival | Cherry-picked `5afaad1` and `e4e64a5`, tests re-run here. |
+| 12, 13 Review gates and pins | Done | Includes a real cross-suite canary collision found and fixed during integration. |
+| 14 Triggers and discoverability | Done | `tests/test_skill_triggers.py`; both READMEs list all five skills. |
+| 15 Integration and review | Done | Evidence branch cherry-picked through `3be583d`; code, security, spec, and DX reviews completed and their Critical and Important findings fixed and re-verified. |
