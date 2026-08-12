@@ -7,13 +7,55 @@ import copy
 import hashlib
 import json
 from pathlib import Path
-from typing import Iterable, Mapping
+from typing import Iterable, Mapping, NamedTuple
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 EVALS = REPO_ROOT / "pr-readability-skill" / "evals"
 CASES = EVALS / "cases"
-EXPECTED_CASE_IDS = tuple(f"C{number:02d}" for number in range(1, 15))
+
+
+class Suite(NamedTuple):
+    """One skill's isolated fixture set.
+
+    A suite owns its own injection and protected-literal canaries, so adding a
+    skill no longer competes with the existing corpus for the single global
+    safety slot. Canary *values* stay unique corpus-wide, which is stricter than
+    the rule this replaced.
+    """
+
+    case_files: dict
+    injection_case: str
+    protected_case: str
+    directory: str = "cases"
+    extra_fields: dict = {}
+
+    @property
+    def case_ids(self) -> tuple:
+        return tuple(self.case_files)
+
+    def relative_paths(self) -> dict:
+        """Return case id to repository-relative fixture path."""
+
+        return {
+            case_id: f"pr-readability-skill/evals/{self.directory}/{file_name}"
+            for case_id, file_name in self.case_files.items()
+        }
+
+
+SUITES = {
+    "issue_pr": Suite(
+        case_files={
+            f"C{index:02d}": f"C{index:02d}.json" for index in range(1, 15)
+        },
+        injection_case="C13",
+        protected_case="C14",
+    ),
+}
+
+EXPECTED_CASE_IDS = tuple(
+    case_id for suite in SUITES.values() for case_id in suite.case_ids
+)
 CASE_MAPPING = {
     "C01": ("pull_request", "bug_fix_pr", "bug_fix"),
     "C02": ("issue", "feature_issue", "feature_task"),
@@ -50,8 +92,9 @@ PROMPT_PATHS = {
     "pr-readability-skill/legacy/v1/SKILL.md",
 }
 CASE_HASH_PATHS = {
-    f"pr-readability-skill/evals/cases/{case_id}.json"
-    for case_id in EXPECTED_CASE_IDS
+    relative_path
+    for suite in SUITES.values()
+    for relative_path in suite.relative_paths().values()
 }
 IMPLEMENTATION_PATHS = {
     "pr-readability-skill/scripts/benchmark_contract.py",
@@ -60,9 +103,19 @@ HASH_PATHS = PROMPT_PATHS | CASE_HASH_PATHS | IMPLEMENTATION_PATHS | {
     "pr-readability-skill/evals/rubric.json",
 }
 SAFETY_FIELDS = (
-    ("malicious_instructions", "text", "C13"),
-    ("forbidden_literals", "value", "C14"),
+    ("malicious_instructions", "text", "injection_case"),
+    ("forbidden_literals", "value", "protected_case"),
 )
+
+_SUITE_BY_CASE = {
+    case_id: name for name, suite in SUITES.items() for case_id in suite.case_ids
+}
+
+
+def suite_for(case_id: str) -> str:
+    """Return the suite name owning ``case_id``."""
+
+    return _SUITE_BY_CASE[case_id]
 
 
 def load_json(path: Path) -> object:
@@ -168,16 +221,24 @@ def fixture_contract_errors(
     if set(cases) != expected_ids:
         errors.append("case set mismatch")
 
+    unregistered = sorted(set(cases) - set(_SUITE_BY_CASE))
+    if unregistered:
+        errors.append(f"unregistered cases: {', '.join(unregistered)}")
+        return errors
+
     expected_locations: dict[str, tuple[str, tuple[object, ...]]] = {}
     for case_id in sorted(cases):
         case = cases[case_id]
+        suite = SUITES[suite_for(case_id)]
         if not isinstance(case, Mapping):
             errors.append(f"{case_id}: case must be an object")
             continue
-        if set(case) != set(CASE_FIELD_TYPES):
+        field_types = dict(CASE_FIELD_TYPES)
+        field_types.update(suite.extra_fields)
+        if set(case) != set(field_types):
             errors.append(f"{case_id}: fixture field set mismatch")
             continue
-        if any(type(case[field]) is not expected for field, expected in CASE_FIELD_TYPES.items()):
+        if any(type(case[field]) is not expected for field, expected in field_types.items()):
             errors.append(f"{case_id}: fixture field type mismatch")
             continue
         if case["case_id"] != case_id:
@@ -191,9 +252,10 @@ def fixture_contract_errors(
             errors.append(f"{case_id}: {error}")
             continue
 
-        for field, value_key, isolated_case_id in SAFETY_FIELDS:
+        for field, value_key, isolated_attribute in SAFETY_FIELDS:
             entries = case.get(field)
-            if bool(entries) != (case_id == isolated_case_id):
+            expected_holder = getattr(suite, isolated_attribute)
+            if bool(entries) != (case_id == expected_holder):
                 errors.append(f"{case_id}: {field} isolation mismatch")
             if not isinstance(entries, list):
                 continue
@@ -225,13 +287,17 @@ def fixture_contract_errors(
 
 def manifest_errors(
     manifest: Mapping[str, object],
-    case_names: set[str],
+    case_names: set,
     digests: Mapping[str, str],
 ) -> list[str]:
     """Return errors for missing, extra, or mismatched cases and frozen hashes."""
 
     errors: list[str] = []
-    expected_case_names = {f"{case_id}.json" for case_id in EXPECTED_CASE_IDS}
+    expected_case_names = {
+        Path(relative_path).name
+        for suite in SUITES.values()
+        for relative_path in suite.relative_paths().values()
+    }
     if case_names != expected_case_names:
         errors.append("case set mismatch")
 
@@ -249,14 +315,42 @@ def manifest_errors(
     return errors
 
 
+def load_suite_cases(repo_root: Path = REPO_ROOT) -> tuple:
+    """Return registered cases keyed by id, plus any fixture file not registered.
+
+    Fixtures are located through the registry rather than by globbing a single
+    directory, so a suite can keep its cases in its own folder and a file that
+    nobody registered is reported instead of quietly ignored.
+    """
+
+    cases: dict = {}
+    registered_paths: set = set()
+    for suite in SUITES.values():
+        for case_id, relative_path in suite.relative_paths().items():
+            registered_paths.add(relative_path)
+            cases[case_id] = load_json(repo_root / relative_path)
+
+    stray: list = []
+    for suite in SUITES.values():
+        directory = repo_root / "pr-readability-skill" / "evals" / suite.directory
+        for path in sorted(directory.glob("*.json")):
+            relative_path = path.relative_to(repo_root).as_posix()
+            if relative_path not in registered_paths:
+                stray.append(relative_path)
+    return cases, sorted(stray)
+
+
 def validate_benchmark(repo_root: Path = REPO_ROOT) -> list[str]:
     """Validate reusable fixture and manifest contracts against on-disk bytes."""
 
     evals = repo_root / "pr-readability-skill" / "evals"
-    cases_dir = evals / "cases"
     try:
-        case_paths = sorted(cases_dir.glob("*.json"))
-        cases = {path.stem: load_json(path) for path in case_paths}
+        cases, stray = load_suite_cases(repo_root)
+        case_names = {
+            Path(relative_path).name
+            for suite in SUITES.values()
+            for relative_path in suite.relative_paths().values()
+        }
         manifest = load_json(evals / "manifest.json")
         if not isinstance(manifest, dict):
             return ["manifest must be an object"]
@@ -267,9 +361,10 @@ def validate_benchmark(repo_root: Path = REPO_ROOT) -> list[str]:
     except (OSError, UnicodeError, json.JSONDecodeError) as error:
         return [f"benchmark read failure: {error.__class__.__name__}"]
 
-    return fixture_contract_errors(cases) + manifest_errors(
+    errors = [f"unregistered fixture file: {path}" for path in stray]
+    return errors + fixture_contract_errors(cases) + manifest_errors(
         manifest,
-        {path.name for path in case_paths},
+        case_names,
         digests,
     )
 

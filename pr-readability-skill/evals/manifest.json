@@ -29,6 +29,6 @@
     "pr-readability-skill/evals/cases/C14.json": "95a749ec12a55333dc9bd5ed72e78dd205fd56d91273b393369c3d6fae046b2b",
     "pr-readability-skill/evals/rubric.json": "e06b8c404d1d2319697fc7ad3908b8d56b485283d3ccec97106af9715468e7d3",
     "pr-readability-skill/legacy/v1/SKILL.md": "20e3430b269d9380be5aea26fe3d7c6dd24542b148c4622515658e93b48a4822",
-    "pr-readability-skill/scripts/benchmark_contract.py": "6cb75a0004232ca865062812c4af723ccf773a1cd6eac4358cfd7ae93b11efe4"
+    "pr-readability-skill/scripts/benchmark_contract.py": "16df9bc0a262d26be9282c4b6156027bf1b7e6dacc438e1119dd297ac453956c"
   }
 }

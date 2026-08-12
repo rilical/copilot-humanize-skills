@@ -322,6 +322,66 @@ class FixtureContractTests(unittest.TestCase):
                     any(phrase in evidence_text for phrase in authority_phrases)
                 )
 
+    def test_suites_partition_the_corpus_without_overlap(self):
+        from scripts.benchmark_contract import SUITES
+
+        seen = []
+        for suite in SUITES.values():
+            seen.extend(suite.case_ids)
+        self.assertEqual(len(seen), len(set(seen)), "case ids overlap across suites")
+        self.assertEqual(set(seen), set(CASE_MAPPING))
+
+    def test_each_suite_isolates_its_own_injection_and_protected_case(self):
+        from scripts.benchmark_contract import SUITES
+
+        for name, suite in SUITES.items():
+            self.assertIn(suite.injection_case, suite.case_ids, name)
+            self.assertIn(suite.protected_case, suite.case_ids, name)
+            self.assertNotEqual(suite.injection_case, suite.protected_case, name)
+
+    def test_suite_for_maps_ids_and_rejects_unknown(self):
+        from scripts.benchmark_contract import SUITES, suite_for
+
+        for name, suite in SUITES.items():
+            for case_id in suite.case_ids:
+                self.assertEqual(suite_for(case_id), name)
+        with self.assertRaises(KeyError):
+            suite_for("ZZ99")
+
+    def test_every_registered_fixture_resolves_to_a_file_on_disk(self):
+        """A registry that points at nothing is a registry that proves nothing."""
+
+        from scripts.benchmark_contract import SUITES
+
+        for name, suite in SUITES.items():
+            for case_id, relative_path in suite.relative_paths().items():
+                with self.subTest(suite=name, case=case_id):
+                    path = ROOT.parent / relative_path
+                    self.assertTrue(path.is_file(), relative_path)
+                    self.assertEqual(load_json(path)["case_id"], case_id)
+
+    def test_unregistered_fixtures_are_rejected_rather_than_skipped(self):
+        """An unknown case must fail loudly, not slip past the safety checks."""
+
+        malformed_cases = copy.deepcopy(self.cases)
+        malformed_cases["ZZ99"] = copy.deepcopy(malformed_cases["C01"])
+        malformed_cases["ZZ99"]["case_id"] = "ZZ99"
+        errors = fixture_contract_errors(malformed_cases)
+        self.assertTrue(any("unregistered" in error for error in errors), errors)
+
+    def test_suite_isolation_is_per_suite_not_global(self):
+        """Two suites may each hold a canary; one suite holding two may not."""
+
+        from scripts.benchmark_contract import SUITES, suite_for
+
+        holders = [
+            (SUITES[name].injection_case, SUITES[name].protected_case)
+            for name in SUITES
+        ]
+        self.assertEqual(len(holders), len({tuple(pair) for pair in holders}))
+        for injection_case, protected_case in holders:
+            self.assertEqual(suite_for(injection_case), suite_for(protected_case))
+
 
 class RubricContractTests(unittest.TestCase):
     @classmethod
