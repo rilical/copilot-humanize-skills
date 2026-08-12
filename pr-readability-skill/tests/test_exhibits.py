@@ -547,12 +547,23 @@ class ImageReferenceValidityTests(unittest.TestCase):
         selection = exhibits.select_exhibits((candidate,))
         self.assertEqual(len(selection.images), 1)
 
-    def test_explicit_attachment_reference_is_supported(self):
+    def test_attachment_reference_form_is_unsupported_host_reference(self):
+        # Re-review Critical #1: `attachment:<id>` was an invented convention
+        # with no real producer; only a resolvable HTTPS URL is accepted now.
         candidate = dataclasses.replace(
             safe_image(), reference="attachment:asset-1", locator="attachment:asset-1"
         )
         selection = exhibits.select_exhibits((candidate,))
-        self.assertEqual(len(selection.images), 1)
+        self.assertEqual(selection.images, ())
+        self.assertEqual(selection.omissions[0].reason, "unsupported_host_reference")
+
+    def test_https_reference_with_empty_hostname_is_unsupported_host_reference(self):
+        # Re-review Critical #1: an HTTPS URL must carry a *nonempty* hostname.
+        candidate = dataclasses.replace(
+            safe_image(), reference="https:///assets/asset-1", locator="https:///assets/asset-1"
+        )
+        selection = exhibits.select_exhibits((candidate,))
+        self.assertEqual(selection.omissions[0].reason, "unsupported_host_reference")
 
 
 class AliasMergeTests(unittest.TestCase):
@@ -639,6 +650,168 @@ class CodePrivacyDetailTests(unittest.TestCase):
         unknown_detail = unknown_selection.omissions[0].detail
         self.assertNotEqual(blocked_detail, unknown_detail)
         self.assertIn("unknown", unknown_detail)
+
+    def test_locator_driven_block_detail_does_not_claim_secret_was_in_excerpt(self):
+        # Fixes the scanner-block detail misattribution surfaced while
+        # implementing re-review Critical #2: a code candidate blocked
+        # because its *locator* (not its excerpt) carried a protected value
+        # must not be told "a high-confidence secret pattern was detected in
+        # this excerpt" — that sentence names the wrong field entirely.
+        candidate = dataclasses.replace(
+            safe_code(),
+            privacy_state="blocked",
+            scan_codes=("protected_value_excluded",),
+        )
+        selection = exhibits.select_exhibits((candidate,))
+        detail = selection.omissions[0].detail
+        self.assertNotIn("detected in this excerpt", detail)
+
+
+class ProtectedLocatorTests(unittest.TestCase):
+    """Covers re-review Critical #2: a protected raw image or code locator must
+    never enter `normalized_locator` or reach `selection_to_dict` — detection
+    happens before normalization, the normalized key is cleared, and the
+    candidate is force-blocked rather than merely degraded.
+    """
+
+    _PROTECTED_TOKEN = "ghp_" + "A" * 24
+
+    def test_protected_image_locator_clears_normalized_locator_and_blocks(self):
+        tainted = image(
+            "RAWIMG040",
+            reference=None,
+            locator="local-only/screenshot-{0}.png".format(self._PROTECTED_TOKEN),
+        )
+        inventory = raw_inventory(tainted)
+        prepared = exhibits.prepare_candidates(inventory)
+        candidate = prepared[0]
+        self.assertIsNone(candidate.normalized_locator)
+        self.assertEqual(candidate.privacy_state, "blocked")
+
+    def test_protected_image_locator_blocks_even_when_reference_is_clean(self):
+        # The check runs before normalization regardless of whether the
+        # locator would actually be used to build the normalized key (a
+        # clean `reference` otherwise takes priority over `locator`).
+        tainted = image(
+            "RAWIMG041",
+            reference="https://github.example/assets/RAWIMG041",
+            locator="local-only/screenshot-{0}.png".format(self._PROTECTED_TOKEN),
+        )
+        inventory = raw_inventory(tainted)
+        prepared = exhibits.prepare_candidates(inventory)
+        candidate = prepared[0]
+        self.assertIsNone(candidate.normalized_locator)
+        self.assertEqual(candidate.privacy_state, "blocked")
+
+    def test_protected_image_locator_is_absent_from_selection_to_dict(self):
+        tainted = image(
+            "RAWIMG042",
+            reference=None,
+            locator="local-only/screenshot-{0}.png".format(self._PROTECTED_TOKEN),
+        )
+        inventory = raw_inventory(tainted)
+        prepared = exhibits.prepare_candidates(inventory)
+        selection = exhibits.select_exhibits(prepared)
+        self.assertEqual(selection.images, ())
+        self.assertEqual(selection.omissions[0].reason, "privacy_blocked")
+        serialized = str(exhibits.selection_to_dict(selection))
+        self.assertNotIn(self._PROTECTED_TOKEN, serialized)
+
+    def test_protected_code_locator_clears_normalized_locator_and_blocks(self):
+        tainted = code(
+            "RAWCODE040",
+            locator="example/repository/{0}.rb:1-2".format(self._PROTECTED_TOKEN),
+        )
+        inventory = raw_inventory(tainted)
+        prepared = exhibits.prepare_candidates(inventory)
+        candidate = prepared[0]
+        self.assertIsNone(candidate.normalized_locator)
+        self.assertEqual(candidate.privacy_state, "blocked")
+
+    def test_protected_code_locator_is_absent_from_selection_to_dict(self):
+        tainted = code(
+            "RAWCODE041",
+            locator="example/repository/{0}.rb:1-2".format(self._PROTECTED_TOKEN),
+        )
+        inventory = raw_inventory(tainted)
+        prepared = exhibits.prepare_candidates(inventory)
+        selection = exhibits.select_exhibits(prepared)
+        self.assertEqual(selection.code_excerpts, ())
+        self.assertEqual(selection.omissions[0].reason, "privacy_blocked")
+        serialized = str(exhibits.selection_to_dict(selection))
+        self.assertNotIn(self._PROTECTED_TOKEN, serialized)
+
+    def test_unrelated_protected_prose_field_does_not_misattribute_unknown_detail(self):
+        # A protected value can appear in `provenance` (ordinary redacted
+        # prose), leaving `reference`/`locator` untouched. That candidate is
+        # `unknown` (no valid attestation here), not `blocked`, so the
+        # scanner-block detail message must not claim a protected value was
+        # found in "this image's reference or locator" — it was found
+        # somewhere else entirely.
+        tainted = image(
+            "RAWIMG043",
+            provenance="pulled with {0}".format(self._PROTECTED_TOKEN),
+            privacy_attestation=None,
+        )
+        inventory = raw_inventory(tainted)
+        prepared = exhibits.prepare_candidates(inventory)
+        candidate = prepared[0]
+        self.assertIn("protected_value_excluded", candidate.scan_codes)
+        self.assertEqual(candidate.privacy_state, "unknown")
+        selection = exhibits.select_exhibits(prepared)
+        detail = selection.omissions[0].detail
+        self.assertNotIn("reference or locator", detail)
+
+
+class AliasMergePrivacyTests(unittest.TestCase):
+    """Covers re-review Important #1: exact-duplicate merge must preserve the
+    union of `scan_codes` and the most restrictive privacy state
+    (`blocked` > `unknown` > `safe`) so a blocked duplicate can never
+    disappear into a safe, included exhibit.
+    """
+
+    def test_blocked_duplicate_image_is_not_absorbed_into_safe_exhibit(self):
+        canonical = safe_image("IMG001", reference="https://github.example/assets/a")
+        duplicate = dataclasses.replace(
+            safe_image("IMG002", reference="https://github.example/assets/a"),
+            privacy_state="blocked",
+            privacy_attestation=None,
+        )
+        selection = exhibits.select_exhibits((canonical, duplicate))
+        self.assertEqual(len(selection.candidates), 1)
+        self.assertEqual(selection.candidates[0].privacy_state, "blocked")
+        self.assertEqual(selection.images, ())
+        self.assertEqual(selection.omissions[0].reason, "privacy_blocked")
+
+    def test_unknown_duplicate_image_outranks_safe_canonical(self):
+        canonical = safe_image("IMG003", reference="https://github.example/assets/b")
+        duplicate = dataclasses.replace(
+            safe_image("IMG004", reference="https://github.example/assets/b"),
+            privacy_state="unknown",
+            privacy_attestation=None,
+        )
+        selection = exhibits.select_exhibits((canonical, duplicate))
+        self.assertEqual(selection.candidates[0].privacy_state, "unknown")
+        self.assertEqual(selection.images, ())
+
+    def test_blocked_duplicate_code_is_not_absorbed_into_safe_exhibit(self):
+        canonical = safe_code("CODE001")
+        duplicate = dataclasses.replace(
+            safe_code("CODE002"), privacy_state="blocked"
+        )
+        selection = exhibits.select_exhibits((canonical, duplicate))
+        self.assertEqual(len(selection.candidates), 1)
+        self.assertEqual(selection.candidates[0].privacy_state, "blocked")
+        self.assertEqual(selection.code_excerpts, ())
+        self.assertEqual(selection.omissions[0].reason, "privacy_blocked")
+
+    def test_alias_merge_unions_scan_codes(self):
+        canonical = safe_code("CODE005")
+        duplicate = dataclasses.replace(
+            safe_code("CODE006"), scan_codes=("sensitive_assignment_review",)
+        )
+        selection = exhibits.select_exhibits((canonical, duplicate))
+        self.assertIn("sensitive_assignment_review", selection.candidates[0].scan_codes)
 
 
 if __name__ == "__main__":

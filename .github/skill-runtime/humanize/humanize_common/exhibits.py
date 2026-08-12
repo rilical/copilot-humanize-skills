@@ -101,14 +101,21 @@ _LINE_ANCHOR_FRAGMENT_RE = re.compile(r"\AL\d+(?:-L\d+)?\Z")
 # and group 2 is the optional embedded SHA.
 _CODE_LOCATOR_RE = re.compile(r"\A(?P<body>[^@]+?)(?:@(?P<sha>[0-9A-Fa-f]+))?\Z")
 
-# Important #1: an included image reference must be either a resolvable HTTPS
-# URL or this explicit, stable attachment reference form — never base64, a
-# `data:`/`file:` URI, a bare local filesystem path, or a schemeless string.
-# `attachment:<opaque-id>` is the one non-URL shape this implementation
-# recognizes as a stable, host-resolvable attachment identifier (as opposed
-# to a locally-drafted or invented path); everything else that is not an
-# HTTPS URL is `unsupported_host_reference`.
-_ATTACHMENT_REFERENCE_RE = re.compile(r"\Aattachment:[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
+# Important #1 (original review) / re-review Critical #1: an included image
+# reference must be a resolvable HTTPS URL with a nonempty hostname — never
+# base64, a `data:`/`file:` URI, a bare local filesystem path, a schemeless
+# string, or the invented `attachment:<id>` shorthand that no raw-evidence
+# producer actually emits.
+
+# Re-review Important #1: privacy state precedence for exact-duplicate
+# merges, most restrictive first. A merged candidate's `privacy_state` is
+# never more permissive than the most restrictive state seen across the
+# canonical candidate and any duplicate folded into it.
+_PRIVACY_STATE_PRECEDENCE = ("blocked", "unknown", "safe")
+
+
+def _most_restrictive_privacy_state(a: str, b: str) -> str:
+    return min((a, b), key=_PRIVACY_STATE_PRECEDENCE.index)
 
 
 def _validate_member(name: str, value: str, vocabulary: tuple) -> None:
@@ -144,38 +151,39 @@ def _scan_texts(texts: Sequence) -> "tuple[tuple, tuple]":
     return tuple(cleaned_values), tuple(codes)
 
 
-def _reference_has_protected_value(reference: object) -> bool:
-    """Detect (never rewrite) a protected literal inside an image reference.
+def _text_has_protected_value(text: object) -> bool:
+    """Detect (never rewrite) a protected literal inside a raw text field.
 
-    Critical fix: a raw `reference` was previously persisted unscanned, so a
-    URL carrying embedded credentials (`https://user:pass@host/...`) or any
-    other `PROTECTED_PATTERNS` category could reach a candidate — and, from
-    there, an exhibit — untouched. `scan_and_redact`'s *rewritten* text is
-    still not safe to keep here: the binding rule is that a protected
-    reference is never persisted, rewritten or not, so this function only
-    detects; the caller drops the reference entirely rather than storing any
-    version of it.
+    Shared by image references and image/code locators (re-review Critical
+    #2): a raw reference or locator was previously persisted unscanned into
+    `normalized_locator`, so a URL or path carrying embedded credentials
+    (`user:pass@host/...`) or any other `PROTECTED_PATTERNS` category could
+    reach that field — and, from there, `selection_to_dict` — untouched.
+    `scan_and_redact`'s *rewritten* text is still not safe to keep in a
+    value that also serves as a dedup key and is serialized: the binding
+    rule is that a protected value is never persisted, rewritten or not, so
+    this function only detects; the caller drops or nulls the tainted value
+    entirely rather than storing any version of it.
     """
-    if not isinstance(reference, str) or not reference:
+    if not isinstance(text, str) or not text:
         return False
-    _, codes = scan_and_redact(reference)
+    _, codes = scan_and_redact(text)
     return "protected_value_excluded" in codes
 
 
 def _is_supported_image_reference(reference: object) -> bool:
-    """Return whether `reference` is one of the two accepted stable forms.
+    """Return whether `reference` is a resolvable HTTPS URL with a host.
 
-    Important #1: a `None` check alone let base64 data URIs, `file:` URIs,
-    bare local filesystem paths, and schemeless strings all through as
-    "referenced". Only a resolvable HTTPS URL or the explicit
-    `attachment:<id>` reference format is accepted; everything else
-    (including every one of those unsupported shapes) is
+    Re-review Critical #1: `attachment:<id>` was an invented convention with
+    no real raw-evidence producer emitting it, so it is no longer accepted
+    here. Important #1 (original review): a `None` check alone let base64
+    data URIs, `file:` URIs, bare local filesystem paths, and schemeless
+    strings all through as "referenced". Only a resolvable HTTPS URL with a
+    nonempty hostname is accepted; everything else is
     `unsupported_host_reference`.
     """
     if not isinstance(reference, str) or not reference:
         return False
-    if _ATTACHMENT_REFERENCE_RE.match(reference):
-        return True
     parts = urlsplit(reference)
     if parts.scheme.lower() != "https":
         return False
@@ -482,7 +490,7 @@ class ImageCandidate:
     candidate_id: str
     source_id: object  # str or None
     origin: str  # "supplied" or "acquired"
-    reference: object  # str or None; resolvable attachment/URL, never base64
+    reference: object  # str or None; resolvable HTTPS URL, never base64
     locator: str  # safe locator as observed
     normalized_locator: object  # str or None; deterministic dedup key material
     content_sha256: object  # str or None
@@ -534,6 +542,15 @@ class ImageCandidate:
         and this candidate's `privacy_state` is forced to `blocked`
         regardless of any attestation, so selection reports
         `privacy_blocked` rather than `unsupported_host_reference`.
+
+        `locator` is checked for a protected literal too (re-review Critical
+        #2), independently of `reference`: the raw, unscanned `locator` was
+        previously the value handed to `normalize_locator`, so a protected
+        literal embedded there could reach `normalized_locator` — and, from
+        there, `selection_to_dict` — even when `reference` itself was clean.
+        Detection happens before `normalize_locator` is ever called; a
+        protected locator clears `normalized_locator` to `None` and forces
+        `privacy_state` to `blocked`, exactly as a protected reference does.
         """
         (alt_text_clean, caption_clean, provenance_clean, locator_clean), codes = _scan_texts(
             (alt_text, caption, raw.provenance, raw.locator)
@@ -542,11 +559,15 @@ class ImageCandidate:
         all_codes = list(_dedupe_tuple(tuple(codes) + tuple(limitation_codes)))
 
         reference = raw.reference
-        reference_protected = _reference_has_protected_value(reference)
+        reference_protected = _text_has_protected_value(reference)
         if reference_protected:
             reference = None
             if "protected_value_excluded" not in all_codes:
                 all_codes.append("protected_value_excluded")
+
+        locator_protected = _text_has_protected_value(raw.locator)
+        if locator_protected and "protected_value_excluded" not in all_codes:
+            all_codes.append("protected_value_excluded")
 
         # Minor #1: a candidate's own `privacy_state` must not read `safe`
         # unless the attestation itself is trustworthy — an attestation
@@ -563,8 +584,14 @@ class ImageCandidate:
             privacy_state = "unknown"
         else:
             privacy_state = attestation.state
-        if reference_protected:
+        if reference_protected or locator_protected:
             privacy_state = "blocked"
+
+        normalized_locator = (
+            None
+            if locator_protected
+            else normalize_locator("image", raw.locator, reference=reference)
+        )
 
         return cls(
             inventory_id=raw.inventory_id,
@@ -573,7 +600,7 @@ class ImageCandidate:
             origin=raw.origin,
             reference=reference,
             locator=locator_clean if locator_clean is not None else raw.locator,
-            normalized_locator=normalize_locator("image", raw.locator, reference=reference),
+            normalized_locator=normalized_locator,
             content_sha256=raw.content_sha256,
             claim_ids=tuple(raw.claim_ids),
             materiality=raw.materiality,
@@ -640,6 +667,16 @@ class CodeExcerptCandidate:
         other prose field (`explanation`, `limitations`, `locator`) passes
         the generic `scan_and_redact` instead, because those fields are
         authored prose, not source to quote exactly.
+
+        `locator` is additionally checked for a protected literal on its own
+        (re-review Critical #2), independently of the excerpt: the raw,
+        unscanned `locator` was previously the value handed to
+        `normalize_locator`, so a protected literal embedded there could
+        reach `normalized_locator` — and, from there, `selection_to_dict` —
+        even when the excerpt itself was clean. Detection happens before
+        `normalize_locator` is ever called; a protected locator clears
+        `normalized_locator` to `None` and forces `privacy_state` to
+        `blocked`, exactly as a protected excerpt does.
         """
         excerpt_text, excerpt_codes = scan_code_excerpt(raw.excerpt)
         (explanation_clean, locator_clean), prose_codes = _scan_texts(
@@ -649,16 +686,24 @@ class CodeExcerptCandidate:
         all_codes = _dedupe_tuple(
             tuple(excerpt_codes) + tuple(prose_codes) + tuple(limitation_codes)
         )
-        privacy_state = "blocked" if "protected_value_excluded" in excerpt_codes else "safe"
+        locator_protected = _text_has_protected_value(raw.locator)
+        privacy_state = (
+            "blocked"
+            if ("protected_value_excluded" in excerpt_codes or locator_protected)
+            else "safe"
+        )
+        normalized_locator = (
+            None
+            if locator_protected
+            else normalize_locator("code_excerpt", raw.locator, head_sha=raw.head_sha)
+        )
         return cls(
             inventory_id=raw.inventory_id,
             candidate_id=candidate_id,
             source_id=raw.source_id,
             origin=raw.origin,
             locator=locator_clean if locator_clean is not None else raw.locator,
-            normalized_locator=normalize_locator(
-                "code_excerpt", raw.locator, head_sha=raw.head_sha
-            ),
+            normalized_locator=normalized_locator,
             content_sha256=raw.content_sha256,
             claim_ids=tuple(raw.claim_ids),
             materiality=raw.materiality,
@@ -795,12 +840,24 @@ def _merge_alias(canonical, duplicate):
     # only the canonical candidate's own list — a duplicate can carry a
     # distinct delivery limitation the canonical candidate never observed.
     limitations = _dedupe_tuple(canonical.limitations + duplicate.limitations)
+    # Re-review Important #1: union scan codes from every alias, and adopt
+    # the most restrictive privacy state across canonical and duplicate.
+    # Without this, a duplicate's own `blocked`/`unknown` privacy state (and
+    # any scan finding that produced it) could silently disappear the
+    # moment it was folded into a `safe` canonical candidate — the merged
+    # candidate must never read more permissive than the strictest input.
+    scan_codes = _dedupe_tuple(canonical.scan_codes + duplicate.scan_codes)
+    privacy_state = _most_restrictive_privacy_state(
+        canonical.privacy_state, duplicate.privacy_state
+    )
     merge_kwargs = dict(
         alias_candidate_ids=alias_candidate_ids,
         alias_inventory_ids=alias_inventory_ids,
         source_ids=source_ids,
         claim_ids=claim_ids,
         limitations=limitations,
+        scan_codes=scan_codes,
+        privacy_state=privacy_state,
     )
     if isinstance(canonical, ImageCandidate):
         # Important #5: retain every distinct supplied provenance text
@@ -877,7 +934,7 @@ class ImageExhibit:
     exhibit_id: str
     candidate_id: str
     source_id: object  # str or None
-    reference: str  # resolvable attachment or URL; never base64 or local-only
+    reference: str  # resolvable HTTPS URL with a nonempty hostname; never base64 or local-only
     alt_text: str
     caption: str
     provenance: object  # str or None
@@ -957,6 +1014,23 @@ def _attestation_confirms_safe(candidate: ImageCandidate) -> bool:
 
 
 def _image_privacy_detail(candidate: ImageCandidate) -> str:
+    # Fixes the scanner-block detail misattribution: a candidate forced to
+    # `blocked` because a scanner detected a protected value in its
+    # reference or locator must say so plainly, rather than the generic
+    # "review was not completed" phrasing below, which reads as if a
+    # human/host reviewer simply never acted — that is a different
+    # situation entirely, and conflating the two misleads whoever reads the
+    # omission. The `privacy_state == "blocked"` guard (rather than checking
+    # `scan_codes` alone) matters because `protected_value_excluded` can also
+    # appear on an otherwise-`unknown` or attestation-rejected candidate from
+    # scanning an unrelated prose field (`alt_text`/`caption`/`provenance`),
+    # which is not this situation.
+    if candidate.privacy_state == "blocked" and "protected_value_excluded" in candidate.scan_codes:
+        return (
+            "a protected value (for example an embedded credential) was detected while "
+            "scanning this image's reference or locator; the image is blocked outright and "
+            "cannot be marked safe by any attestation"
+        )
     attestation = candidate.privacy_attestation
     if candidate.privacy_state != "safe":
         return "privacy review state is {0}; review was not completed to safe".format(
@@ -987,8 +1061,7 @@ def _classify_image(candidate: ImageCandidate) -> "tuple[bool, object, object]":
         return (
             False,
             "unsupported_host_reference",
-            "no resolvable HTTPS reference or supported attachment reference exists for "
-            "this image",
+            "no resolvable HTTPS reference with a nonempty hostname exists for this image",
         )
     if candidate.availability == "unavailable":
         return (
@@ -1014,6 +1087,15 @@ def _classify_image(candidate: ImageCandidate) -> "tuple[bool, object, object]":
 def _code_privacy_detail(candidate: CodeExcerptCandidate) -> str:
     if candidate.privacy_state == "unknown":
         return "code privacy review state is unknown; review was not completed to safe"
+    # Fixes the scanner-block detail misattribution: a candidate can be
+    # blocked because its *locator* carried a protected value even when its
+    # excerpt is entirely clean (re-review Critical #2), so the detail must
+    # not unconditionally name "this excerpt" as the source of the finding.
+    if "protected_value_excluded" in candidate.scan_codes:
+        return (
+            "a protected value was detected while scanning this candidate's excerpt or "
+            "locator; it is blocked outright"
+        )
     return "a high-confidence secret pattern was detected in this excerpt"
 
 
