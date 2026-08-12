@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import unittest
 
 from tests.fixtures import add_runtime_to_syspath
@@ -175,8 +176,8 @@ class SelectionTests(unittest.TestCase):
 
     def test_mismatched_attestation_inventory_id_is_not_sufficient(self):
         candidate = safe_image()
-        mismatched = candidate.__class__(
-            **{**candidate.__dict__, "privacy_attestation": attestation("SOME-OTHER-ID")}
+        mismatched = dataclasses.replace(
+            candidate, privacy_attestation=attestation("SOME-OTHER-ID")
         )
         selection = exhibits.select_exhibits((mismatched,))
         self.assertEqual(selection.omissions[0].reason, "privacy_blocked")
@@ -263,6 +264,24 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(selection.candidates[0].alias_candidate_ids, ("IMG002",))
         self.assertEqual(len(selection.images), 1)
 
+    def test_missing_alt_text_on_material_image_is_acquisition_limited(self):
+        candidate = dataclasses.replace(safe_image(), alt_text="")
+        selection = exhibits.select_exhibits((candidate,))
+        self.assertEqual(selection.images, ())
+        self.assertEqual(selection.omissions[0].reason, "acquisition_limited")
+
+    def test_missing_caption_on_material_image_is_acquisition_limited(self):
+        candidate = dataclasses.replace(safe_image(), caption="")
+        selection = exhibits.select_exhibits((candidate,))
+        self.assertEqual(selection.images, ())
+        self.assertEqual(selection.omissions[0].reason, "acquisition_limited")
+
+    def test_missing_language_on_material_code_is_acquisition_limited(self):
+        candidate = dataclasses.replace(safe_code(), language=None)
+        selection = exhibits.select_exhibits((candidate,))
+        self.assertEqual(selection.code_excerpts, ())
+        self.assertEqual(selection.omissions[0].reason, "acquisition_limited")
+
     def test_exact_duplicates_by_content_hash_coalesce(self):
         first = safe_image("IMG001", reference="https://github.example/assets/a", content_sha256="deadbeef")
         second = safe_image("IMG002", reference="https://github.example/assets/b", content_sha256="deadbeef")
@@ -293,7 +312,9 @@ class ReconciliationTests(unittest.TestCase):
         inventory = raw_inventory(image("RAWIMG001"), code("RAWCODE001"))
         prepared = exhibits.prepare_candidates(inventory, omit_inventory_ids={"RAWIMG001"})
         findings = exhibits.reconcile_inventory(inventory, prepared)
-        self.assertEqual(findings, ("RAWIMG001",))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].kind, "missing")
+        self.assertEqual(findings[0].inventory_id, "RAWIMG001")
 
     def test_fully_prepared_inventory_reconciles_with_no_findings(self):
         inventory = raw_inventory(image("RAWIMG001"), code("RAWCODE001"))
@@ -321,7 +342,10 @@ class ReconciliationTests(unittest.TestCase):
             inventory, omit_inventory_ids={"RAWIMG001", "RAWCODE001"}
         )
         findings = exhibits.reconcile_inventory(inventory, prepared)
-        self.assertEqual(findings, ("RAWIMG001", "RAWCODE001"))
+        self.assertEqual(
+            tuple((finding.kind, finding.inventory_id) for finding in findings),
+            (("missing", "RAWIMG001"), ("missing", "RAWCODE001")),
+        )
 
     def test_inventory_from_raw_rejects_duplicate_inventory_ids(self):
         with self.assertRaises(ValueError):
@@ -348,6 +372,61 @@ class ReconciliationTests(unittest.TestCase):
         self.assertEqual(prepared[0].excerpt, tainted.excerpt)
         self.assertEqual(prepared[0].privacy_state, "blocked")
         self.assertIn("protected_value_excluded", prepared[0].scan_codes)
+
+    def test_extra_prepared_candidate_not_in_raw_inventory_is_reported(self):
+        inventory = raw_inventory(image("RAWIMG001"))
+        prepared = exhibits.prepare_candidates(inventory)
+        extra = safe_image("IMG999", inventory_id="RAWIMG999")
+        findings = exhibits.reconcile_inventory(inventory, prepared + (extra,))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].kind, "extra")
+        self.assertEqual(findings[0].inventory_id, "RAWIMG999")
+
+    def test_duplicate_prepared_inventory_id_is_reported(self):
+        inventory = raw_inventory(image("RAWIMG001"))
+        prepared = exhibits.prepare_candidates(inventory)
+        findings = exhibits.reconcile_inventory(inventory, prepared + prepared)
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].kind, "duplicate_prepared_id")
+        self.assertEqual(findings[0].inventory_id, "RAWIMG001")
+
+    def test_type_mutation_between_raw_and_prepared_is_reported(self):
+        inventory = raw_inventory(code("RAWCODE001"))
+        # Simulate a bug/tamper: a code raw item ends up prepared as an image.
+        wrong_type = safe_image("IMG001", inventory_id="RAWCODE001")
+        findings = exhibits.reconcile_inventory(inventory, (wrong_type,))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].kind, "type_mutated")
+        self.assertEqual(findings[0].inventory_id, "RAWCODE001")
+
+    def test_locator_mutation_is_reported(self):
+        inventory = raw_inventory(image("RAWIMG001"))
+        prepared = exhibits.prepare_candidates(inventory)
+        tampered = dataclasses.replace(prepared[0], locator="https://github.example/assets/OTHER")
+        findings = exhibits.reconcile_inventory(inventory, (tampered,))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].kind, "locator_mutated")
+        self.assertEqual(findings[0].inventory_id, "RAWIMG001")
+
+    def test_reference_mutation_is_reported(self):
+        inventory = raw_inventory(image("RAWIMG001"))
+        prepared = exhibits.prepare_candidates(inventory)
+        tampered = dataclasses.replace(
+            prepared[0], reference="https://github.example/assets/OTHER"
+        )
+        findings = exhibits.reconcile_inventory(inventory, (tampered,))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].kind, "reference_mutated")
+        self.assertEqual(findings[0].inventory_id, "RAWIMG001")
+
+    def test_provenance_mutation_is_reported(self):
+        inventory = raw_inventory(image("RAWIMG001"))
+        prepared = exhibits.prepare_candidates(inventory)
+        tampered = dataclasses.replace(prepared[0], provenance="a different story entirely")
+        findings = exhibits.reconcile_inventory(inventory, (tampered,))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].kind, "provenance_mutated")
+        self.assertEqual(findings[0].inventory_id, "RAWIMG001")
 
 
 class NormalizationTests(unittest.TestCase):
@@ -377,6 +456,189 @@ class NormalizationTests(unittest.TestCase):
 
     def test_none_reference_normalizes_to_none(self):
         self.assertIsNone(exhibits.normalize_locator("image", None, reference=None))
+
+    def test_url_normalization_strips_userinfo_credentials(self):
+        normalized = exhibits.normalize_locator(
+            "image", None, reference="https://svc-user:s3cr3t-pass@github.example/assets/abc"
+        )
+        self.assertNotIn("svc-user", normalized)
+        self.assertNotIn("s3cr3t-pass", normalized)
+        self.assertEqual(normalized, "https://github.example/assets/abc")
+
+
+class ProtectedReferenceTests(unittest.TestCase):
+    """Covers the Critical finding: a protected image reference (for example one
+    carrying URL userinfo credentials) must never be persisted anywhere on the
+    candidate — not as-is, and not as a rewritten/redacted copy — and selection
+    must record `privacy_blocked` for it, never `unsupported_host_reference`.
+    """
+
+    def test_protected_reference_is_not_persisted_raw_or_rewritten(self):
+        tainted = image(
+            "RAWIMG010",
+            reference="https://svc-user:s3cr3t-pass@github.example/assets/RAWIMG010",
+        )
+        inventory = raw_inventory(tainted)
+        prepared = exhibits.prepare_candidates(inventory)
+        candidate = prepared[0]
+        self.assertIsNone(candidate.reference)
+        self.assertNotIn("s3cr3t-pass", str(exhibits.selection_to_dict(
+            exhibits.ExhibitSelection(
+                candidates=(candidate,), images=(), code_excerpts=(), omissions=(),
+                delivery_status="degraded",
+            )
+        )))
+
+    def test_protected_reference_forces_privacy_blocked_not_unsupported_reference(self):
+        tainted = image(
+            "RAWIMG011",
+            reference="https://svc-user:s3cr3t-pass@github.example/assets/RAWIMG011",
+        )
+        inventory = raw_inventory(tainted)
+        prepared = exhibits.prepare_candidates(inventory)
+        selection = exhibits.select_exhibits(prepared)
+        self.assertEqual(selection.images, ())
+        self.assertEqual(selection.omissions[0].reason, "privacy_blocked")
+
+    def test_protected_reference_is_flagged_on_scan_codes(self):
+        tainted = image(
+            "RAWIMG012",
+            reference="https://svc-user:s3cr3t-pass@github.example/assets/RAWIMG012",
+        )
+        inventory = raw_inventory(tainted)
+        prepared = exhibits.prepare_candidates(inventory)
+        self.assertIn("protected_value_excluded", prepared[0].scan_codes)
+
+
+class ImageReferenceValidityTests(unittest.TestCase):
+    """Covers Important #1: reference validity is more than a null check."""
+
+    def test_data_uri_reference_is_unsupported_host_reference(self):
+        candidate = dataclasses.replace(
+            safe_image(), reference="data:image/png;base64,AAAA", locator="data:image/png;base64,AAAA"
+        )
+        selection = exhibits.select_exhibits((candidate,))
+        self.assertEqual(selection.omissions[0].reason, "unsupported_host_reference")
+
+    def test_file_uri_reference_is_unsupported_host_reference(self):
+        candidate = dataclasses.replace(
+            safe_image(), reference="file:///tmp/screenshot.png", locator="file:///tmp/screenshot.png"
+        )
+        selection = exhibits.select_exhibits((candidate,))
+        self.assertEqual(selection.omissions[0].reason, "unsupported_host_reference")
+
+    def test_local_path_reference_is_unsupported_host_reference(self):
+        candidate = dataclasses.replace(
+            safe_image(), reference="/Users/dev/Desktop/screenshot.png",
+            locator="/Users/dev/Desktop/screenshot.png",
+        )
+        selection = exhibits.select_exhibits((candidate,))
+        self.assertEqual(selection.omissions[0].reason, "unsupported_host_reference")
+
+    def test_schemeless_reference_is_unsupported_host_reference(self):
+        candidate = dataclasses.replace(
+            safe_image(), reference="assets/screenshot.png", locator="assets/screenshot.png"
+        )
+        selection = exhibits.select_exhibits((candidate,))
+        self.assertEqual(selection.omissions[0].reason, "unsupported_host_reference")
+
+    def test_https_reference_is_supported(self):
+        candidate = safe_image(reference="https://github.example/assets/asset-1")
+        selection = exhibits.select_exhibits((candidate,))
+        self.assertEqual(len(selection.images), 1)
+
+    def test_explicit_attachment_reference_is_supported(self):
+        candidate = dataclasses.replace(
+            safe_image(), reference="attachment:asset-1", locator="attachment:asset-1"
+        )
+        selection = exhibits.select_exhibits((candidate,))
+        self.assertEqual(len(selection.images), 1)
+
+
+class AliasMergeTests(unittest.TestCase):
+    """Covers Important #5: exact duplicates must preserve the union of
+    limitations and all distinct supplied provenance, never a fabricated
+    merged string.
+    """
+
+    def test_duplicate_limitations_are_unioned_not_dropped(self):
+        first = safe_image("IMG001", reference="https://github.example/assets/a")
+        second = dataclasses.replace(
+            safe_image("IMG002", reference="https://github.example/assets/a"),
+            limitations=("a second, distinct limitation",),
+        )
+        selection = exhibits.select_exhibits((first, second))
+        canonical = selection.candidates[0]
+        self.assertIn("shows temporal correlation only", canonical.limitations)
+        self.assertIn("a second, distinct limitation", canonical.limitations)
+
+    def test_distinct_duplicate_provenance_is_retained_not_fabricated(self):
+        first = dataclasses.replace(
+            safe_image("IMG001", reference="https://github.example/assets/a"),
+            provenance="Datadog; supplied query and time window",
+        )
+        second = dataclasses.replace(
+            safe_image("IMG002", reference="https://github.example/assets/a"),
+            provenance="Grafana; a second, distinct dashboard export",
+        )
+        selection = exhibits.select_exhibits((first, second))
+        canonical = selection.candidates[0]
+        self.assertEqual(canonical.provenance, "Datadog; supplied query and time window")
+        self.assertIn("Grafana; a second, distinct dashboard export", canonical.alias_provenance)
+
+
+class AttestationAndOriginValidationTests(unittest.TestCase):
+    """Covers Minor #1 and Minor #2."""
+
+    def test_non_human_host_attestation_authority_demotes_candidate_to_unknown(self):
+        # Minor #2's closed-set validation on `ImagePrivacyAttestation.authority`
+        # makes an invented authority string (e.g. "model") impossible to
+        # construct at all; `None` is the closed-set member that still lets
+        # this demotion path in `from_raw` be exercised.
+        raw = image(
+            "RAWIMG020",
+            privacy_attestation=exhibits.ImagePrivacyAttestation(
+                inventory_id="RAWIMG020",
+                state="safe",
+                authority=None,
+                reference="attestation-RAWIMG020",
+                reviewed_at="2026-08-12T00:00:00Z",
+            ),
+        )
+        candidate = exhibits.ImageCandidate.from_raw(raw, candidate_id="IMG001")
+        self.assertEqual(candidate.privacy_state, "unknown")
+
+    def test_attestation_authority_rejects_values_outside_closed_set(self):
+        with self.assertRaises(ValueError):
+            exhibits.ImagePrivacyAttestation(
+                inventory_id="RAWIMG021",
+                state="safe",
+                authority="robot",
+                reference="attestation-RAWIMG021",
+                reviewed_at="2026-08-12T00:00:00Z",
+            )
+
+    def test_raw_image_origin_rejects_values_outside_closed_set(self):
+        with self.assertRaises(ValueError):
+            image("RAWIMG022", origin="invented")
+
+    def test_raw_code_origin_rejects_values_outside_closed_set(self):
+        with self.assertRaises(ValueError):
+            code("RAWCODE022", origin="invented")
+
+
+class CodePrivacyDetailTests(unittest.TestCase):
+    """Covers Minor #3: code privacy omission detail is state-specific."""
+
+    def test_unknown_privacy_state_detail_differs_from_blocked_detail(self):
+        blocked = dataclasses.replace(safe_code(), privacy_state="blocked")
+        unknown = dataclasses.replace(safe_code(), privacy_state="unknown")
+        blocked_selection = exhibits.select_exhibits((blocked,))
+        unknown_selection = exhibits.select_exhibits((unknown,))
+        blocked_detail = blocked_selection.omissions[0].detail
+        unknown_detail = unknown_selection.omissions[0].detail
+        self.assertNotEqual(blocked_detail, unknown_detail)
+        self.assertIn("unknown", unknown_detail)
 
 
 if __name__ == "__main__":

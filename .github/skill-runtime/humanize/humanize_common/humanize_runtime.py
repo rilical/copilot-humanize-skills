@@ -431,14 +431,21 @@ PROTECTED_PATTERNS = (
     # the generic `sensitive_assignment` bucket.
     ("github_token", re.compile(r"(?i)\bgithub_token\s*[:=]\s*\S+")),
     ("github_pat", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b")),
-    # An auth header value is scheme-plus-credential as two separate
-    # whitespace-delimited tokens (the scheme name, then the credential
-    # itself). A pattern that stopped after the first \S+ (the scheme)
-    # would leave the live credential sitting right next to the
-    # "[protected value removed]" marker in scan_and_redact output. The
-    # optional second \S+ covers that two-token shape without also
-    # swallowing the rest of an unrelated sentence on the same line.
-    ("authorization_header", re.compile(r"(?i)\bauthorization\s*:\s*\S+(?:\s+\S+)?")),
+    # An auth header value can be a scheme-plus-credential shape (two
+    # whitespace-delimited tokens) or a multi-token credential shape (for
+    # example Digest auth's `username=... realm=... nonce=...`). A pattern
+    # that stopped after the first or second `\S+` would leave the
+    # remaining live credential material sitting right next to the
+    # "[protected value removed]" marker in `scan_and_redact` output — the
+    # exact under-redaction this category exists to prevent. `[ \t]` (never
+    # `\s`) between "authorization" and the colon, and `[^\n]*` for the
+    # value, together guarantee the match is confined to one source line:
+    # it can never start because "authorization" and ":" were merely near
+    # each other across a line break, and it can never extend past the
+    # newline that ends the header's own line, so ordinary prose on a
+    # following line is never swept in and no credential token on the same
+    # line is ever left unredacted.
+    ("authorization_header", re.compile(r"(?i)\bauthorization[ \t]*:[ \t]*\S[^\n]*")),
     ("private_key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----")),
     ("aws_access_key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
     ("url_userinfo", re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s/@]+:[^\s/@]+@")),

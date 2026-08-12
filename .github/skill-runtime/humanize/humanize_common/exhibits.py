@@ -37,6 +37,7 @@ CANDIDATE_TYPES = ("image", "code_excerpt")
 PRIVACY_STATES = ("safe", "blocked", "unknown")
 MATERIALITY_STATES = ("material", "nonmaterial", "undetermined")
 AVAILABILITY_STATES = ("available", "unavailable", "limited")
+ORIGIN_VALUES = ("supplied", "acquired")
 OMISSION_REASONS = (
     "privacy_blocked",
     "unsupported_host_reference",
@@ -46,6 +47,15 @@ OMISSION_REASONS = (
     "irrelevant",
 )
 DELIVERY_STATES = ("complete", "degraded", "blocked")
+RECONCILIATION_FINDING_KINDS = (
+    "missing",
+    "extra",
+    "duplicate_prepared_id",
+    "type_mutated",
+    "locator_mutated",
+    "reference_mutated",
+    "provenance_mutated",
+)
 
 # Omission reasons that mean "material evidence could not be delivered", as
 # opposed to `redundant`/`irrelevant`, which mean "deliberately not selected".
@@ -74,6 +84,12 @@ class UndeterminedMaterialityError(ValueError):
 
 _ATTESTATION_AUTHORITIES = ("human", "host")
 
+# Minor #2: closed set for `ImagePrivacyAttestation.authority`. `None` is a
+# valid member — it means "no authority was claimed at all" (as opposed to a
+# claimed-but-untrusted authority, which is any other unrecognized string,
+# and which is rejected outright rather than silently treated as absent).
+_ATTESTATION_AUTHORITY_VALUES = ("human", "host", None)
+
 # A GitHub blob URL fragment such as `#L10-L20` or `#L10` identifies which
 # lines the image or reference is about; every other fragment is presentation
 # noise (an anchor into a rendered page) that does not identify content and
@@ -84,6 +100,15 @@ _LINE_ANCHOR_FRAGMENT_RE = re.compile(r"\AL\d+(?:-L\d+)?\Z")
 # optionally already carrying `@<sha>`. Group 1 is the repo/path/line-range
 # and group 2 is the optional embedded SHA.
 _CODE_LOCATOR_RE = re.compile(r"\A(?P<body>[^@]+?)(?:@(?P<sha>[0-9A-Fa-f]+))?\Z")
+
+# Important #1: an included image reference must be either a resolvable HTTPS
+# URL or this explicit, stable attachment reference form — never base64, a
+# `data:`/`file:` URI, a bare local filesystem path, or a schemeless string.
+# `attachment:<opaque-id>` is the one non-URL shape this implementation
+# recognizes as a stable, host-resolvable attachment identifier (as opposed
+# to a locally-drafted or invented path); everything else that is not an
+# HTTPS URL is `unsupported_host_reference`.
+_ATTACHMENT_REFERENCE_RE = re.compile(r"\Aattachment:[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 
 
 def _validate_member(name: str, value: str, vocabulary: tuple) -> None:
@@ -119,6 +144,46 @@ def _scan_texts(texts: Sequence) -> "tuple[tuple, tuple]":
     return tuple(cleaned_values), tuple(codes)
 
 
+def _reference_has_protected_value(reference: object) -> bool:
+    """Detect (never rewrite) a protected literal inside an image reference.
+
+    Critical fix: a raw `reference` was previously persisted unscanned, so a
+    URL carrying embedded credentials (`https://user:pass@host/...`) or any
+    other `PROTECTED_PATTERNS` category could reach a candidate — and, from
+    there, an exhibit — untouched. `scan_and_redact`'s *rewritten* text is
+    still not safe to keep here: the binding rule is that a protected
+    reference is never persisted, rewritten or not, so this function only
+    detects; the caller drops the reference entirely rather than storing any
+    version of it.
+    """
+    if not isinstance(reference, str) or not reference:
+        return False
+    _, codes = scan_and_redact(reference)
+    return "protected_value_excluded" in codes
+
+
+def _is_supported_image_reference(reference: object) -> bool:
+    """Return whether `reference` is one of the two accepted stable forms.
+
+    Important #1: a `None` check alone let base64 data URIs, `file:` URIs,
+    bare local filesystem paths, and schemeless strings all through as
+    "referenced". Only a resolvable HTTPS URL or the explicit
+    `attachment:<id>` reference format is accepted; everything else
+    (including every one of those unsupported shapes) is
+    `unsupported_host_reference`.
+    """
+    if not isinstance(reference, str) or not reference:
+        return False
+    if _ATTACHMENT_REFERENCE_RE.match(reference):
+        return True
+    parts = urlsplit(reference)
+    if parts.scheme.lower() != "https":
+        return False
+    if not parts.hostname:
+        return False
+    return True
+
+
 # --- Raw evidence inventory -------------------------------------------------
 #
 # The raw inventory is mechanically supplied input: every attachment, media
@@ -147,6 +212,9 @@ class ImagePrivacyAttestation:
 
     def __post_init__(self) -> None:
         _validate_member("ImagePrivacyAttestation.state", self.state, PRIVACY_STATES)
+        _validate_member(
+            "ImagePrivacyAttestation.authority", self.authority, _ATTESTATION_AUTHORITY_VALUES
+        )
 
 
 @dataclass(frozen=True)
@@ -168,6 +236,7 @@ class RawImageEvidence:
     def __post_init__(self) -> None:
         if not self.inventory_id:
             raise ValueError("RawImageEvidence.inventory_id must be non-empty")
+        _validate_member("RawImageEvidence.origin", self.origin, ORIGIN_VALUES)
         _validate_member("RawImageEvidence.availability", self.availability, AVAILABILITY_STATES)
         _validate_member("RawImageEvidence.materiality", self.materiality, MATERIALITY_STATES)
 
@@ -191,6 +260,7 @@ class RawCodeEvidence:
     def __post_init__(self) -> None:
         if not self.inventory_id:
             raise ValueError("RawCodeEvidence.inventory_id must be non-empty")
+        _validate_member("RawCodeEvidence.origin", self.origin, ORIGIN_VALUES)
         _validate_member("RawCodeEvidence.availability", self.availability, AVAILABILITY_STATES)
         _validate_member("RawCodeEvidence.materiality", self.materiality, MATERIALITY_STATES)
 
@@ -229,23 +299,158 @@ def inventory_from_raw(images: Sequence = (), code_excerpts: Sequence = ()) -> R
     return RawEvidenceInventory(images=images, code_excerpts=code_excerpts)
 
 
+@dataclass(frozen=True)
+class ReconciliationFinding:
+    """One divergence between the raw inventory and the prepared candidates.
+
+    Important #4: `reconcile_inventory` previously only reported inventory
+    IDs with no prepared candidate at all (`missing`). That leaves every
+    other way the one-to-one mapping can silently break undetected: a
+    prepared candidate whose `inventory_id` does not exist in the raw
+    inventory at all (`extra`), the same raw ID prepared more than once
+    (`duplicate_prepared_id`), a raw image ID reappearing as a
+    `CodeExcerptCandidate` or vice versa (`type_mutated`), or a prepared
+    candidate whose `locator`, image `reference`, or image `provenance` no
+    longer matches what deriving it fresh from the matching raw item would
+    produce (`locator_mutated`, `reference_mutated`, `provenance_mutated`).
+    """
+
+    kind: str  # RECONCILIATION_FINDING_KINDS
+    inventory_id: str
+    detail: str
+
+    def __post_init__(self) -> None:
+        _validate_member("ReconciliationFinding.kind", self.kind, RECONCILIATION_FINDING_KINDS)
+
+
 def reconcile_inventory(inventory: RawEvidenceInventory, prepared: Sequence) -> tuple:
-    """Return every raw inventory ID with no matching prepared candidate.
+    """Prove full one-to-one reconciliation between raw inventory and prepared candidates.
 
     This is the enforcement point for "raw inventory is independent ground
     truth: the draft cannot author, remove, or replace it." A draft's own
     prepared-candidate list can look internally complete while still missing
-    a raw screenshot or code locator; this function proves the one-to-one
-    mapping against the raw inventory itself, not against the draft's own
-    bookkeeping. Findings are returned in raw-inventory enumeration order
-    (images, then code excerpts) for deterministic reporting.
+    a raw screenshot or code locator, carrying an item that never existed in
+    the raw inventory, carrying the same raw item twice, or carrying a raw
+    item whose type, locator, reference, or provenance was silently changed
+    along the way. This function checks the mapping against the raw
+    inventory itself, not against the draft's own bookkeeping, and returns
+    every one of those divergences as a typed `ReconciliationFinding` — never
+    only "missing". Findings are returned in raw-inventory enumeration order
+    (images, then code excerpts) for `missing`/mutation findings, followed by
+    `duplicate_prepared_id` findings in first-seen order and `extra` findings
+    in prepared-list encounter order, for deterministic reporting. An empty
+    return value is the only "everything reconciles" result.
     """
-    prepared_ids = {candidate.inventory_id for candidate in prepared}
-    missing = []
-    for item in inventory.images + inventory.code_excerpts:
-        if item.inventory_id not in prepared_ids:
-            missing.append(item.inventory_id)
-    return tuple(missing)
+    raw_kind_by_id = {}
+    raw_by_id = {}
+    order = []
+    for item in inventory.images:
+        raw_kind_by_id[item.inventory_id] = "image"
+        raw_by_id[item.inventory_id] = item
+        order.append(item.inventory_id)
+    for item in inventory.code_excerpts:
+        raw_kind_by_id[item.inventory_id] = "code_excerpt"
+        raw_by_id[item.inventory_id] = item
+        order.append(item.inventory_id)
+
+    prepared_by_id = {}
+    duplicate_ids = []
+    for candidate in prepared:
+        inventory_id = candidate.inventory_id
+        if inventory_id in prepared_by_id:
+            if inventory_id not in duplicate_ids:
+                duplicate_ids.append(inventory_id)
+        else:
+            prepared_by_id[inventory_id] = candidate
+
+    findings = []
+
+    for inventory_id in order:
+        candidate = prepared_by_id.get(inventory_id)
+        if candidate is None:
+            findings.append(
+                ReconciliationFinding(
+                    "missing",
+                    inventory_id,
+                    "raw inventory item {0!r} has no prepared candidate".format(inventory_id),
+                )
+            )
+            continue
+        expected_kind = raw_kind_by_id[inventory_id]
+        actual_kind = _candidate_type_of(candidate)
+        if actual_kind != expected_kind:
+            findings.append(
+                ReconciliationFinding(
+                    "type_mutated",
+                    inventory_id,
+                    "expected a {0} candidate for this raw inventory item, found {1}".format(
+                        expected_kind, actual_kind
+                    ),
+                )
+            )
+            continue
+        raw = raw_by_id[inventory_id]
+        if expected_kind == "image":
+            expected = ImageCandidate.from_raw(raw, candidate_id=candidate.candidate_id)
+            if candidate.locator != expected.locator:
+                findings.append(
+                    ReconciliationFinding(
+                        "locator_mutated",
+                        inventory_id,
+                        "prepared locator does not match the raw inventory item's locator",
+                    )
+                )
+            if candidate.reference != expected.reference:
+                findings.append(
+                    ReconciliationFinding(
+                        "reference_mutated",
+                        inventory_id,
+                        "prepared reference does not match the raw inventory item's reference",
+                    )
+                )
+            if candidate.provenance != expected.provenance:
+                findings.append(
+                    ReconciliationFinding(
+                        "provenance_mutated",
+                        inventory_id,
+                        "prepared provenance does not match the raw inventory item's provenance",
+                    )
+                )
+        else:
+            expected = CodeExcerptCandidate.from_raw(raw, candidate_id=candidate.candidate_id)
+            if candidate.locator != expected.locator:
+                findings.append(
+                    ReconciliationFinding(
+                        "locator_mutated",
+                        inventory_id,
+                        "prepared locator does not match the raw inventory item's locator",
+                    )
+                )
+
+    for inventory_id in duplicate_ids:
+        findings.append(
+            ReconciliationFinding(
+                "duplicate_prepared_id",
+                inventory_id,
+                "raw inventory id {0!r} appears more than once in prepared candidates".format(
+                    inventory_id
+                ),
+            )
+        )
+
+    for inventory_id, candidate in prepared_by_id.items():
+        if inventory_id not in raw_by_id:
+            findings.append(
+                ReconciliationFinding(
+                    "extra",
+                    inventory_id,
+                    "prepared candidate id {0!r} has no matching raw inventory item".format(
+                        inventory_id
+                    ),
+                )
+            )
+
+    return tuple(findings)
 
 
 # --- Prepared candidates ----------------------------------------------------
@@ -294,6 +499,10 @@ class ImageCandidate:
     alias_candidate_ids: tuple = ()
     alias_inventory_ids: tuple = ()
     source_ids: tuple = ()
+    # Important #5: every distinct provenance text supplied by an exact
+    # duplicate alias, other than the canonical `provenance` above. Never a
+    # fabricated merge of the two into one string.
+    alias_provenance: tuple = ()
 
     def __post_init__(self) -> None:
         _validate_member("ImageCandidate.materiality", self.materiality, MATERIALITY_STATES)
@@ -318,13 +527,45 @@ class ImageCandidate:
         candidate. Image *bytes* are never scanned and never claimed to be
         sanitized: privacy for images is established only by a matching
         human/host `ImagePrivacyAttestation`, never by this scan.
+
+        `reference` is scanned too (Critical fix): if it carries a
+        protected literal (for example URL userinfo credentials), it is
+        never persisted — not as supplied, and not as a redacted rewrite —
+        and this candidate's `privacy_state` is forced to `blocked`
+        regardless of any attestation, so selection reports
+        `privacy_blocked` rather than `unsupported_host_reference`.
         """
         (alt_text_clean, caption_clean, provenance_clean, locator_clean), codes = _scan_texts(
             (alt_text, caption, raw.provenance, raw.locator)
         )
         limitations_clean, limitation_codes = _scan_texts(tuple(limitations))
-        all_codes = _dedupe_tuple(tuple(codes) + tuple(limitation_codes))
+        all_codes = list(_dedupe_tuple(tuple(codes) + tuple(limitation_codes)))
+
         reference = raw.reference
+        reference_protected = _reference_has_protected_value(reference)
+        if reference_protected:
+            reference = None
+            if "protected_value_excluded" not in all_codes:
+                all_codes.append("protected_value_excluded")
+
+        # Minor #1: a candidate's own `privacy_state` must not read `safe`
+        # unless the attestation itself is trustworthy — an attestation
+        # authored by anything other than `human`/`host`, or one whose
+        # `inventory_id` does not match this raw item, demotes to `unknown`
+        # right here, rather than only at selection time.
+        attestation = raw.privacy_attestation
+        if attestation is None:
+            privacy_state = "unknown"
+        elif (
+            attestation.authority not in _ATTESTATION_AUTHORITIES
+            or attestation.inventory_id != raw.inventory_id
+        ):
+            privacy_state = "unknown"
+        else:
+            privacy_state = attestation.state
+        if reference_protected:
+            privacy_state = "blocked"
+
         return cls(
             inventory_id=raw.inventory_id,
             candidate_id=candidate_id,
@@ -336,16 +577,14 @@ class ImageCandidate:
             content_sha256=raw.content_sha256,
             claim_ids=tuple(raw.claim_ids),
             materiality=raw.materiality,
-            privacy_state=(
-                raw.privacy_attestation.state if raw.privacy_attestation is not None else "unknown"
-            ),
+            privacy_state=privacy_state,
             availability=raw.availability,
             alt_text=alt_text_clean or "",
             caption=caption_clean or "",
             provenance=provenance_clean,
             limitations=limitations_clean,
             privacy_attestation=raw.privacy_attestation,
-            scan_codes=all_codes,
+            scan_codes=tuple(all_codes),
         )
 
 
@@ -466,7 +705,21 @@ def prepare_candidates(
 def _normalize_url(url: str) -> str:
     parts = urlsplit(url)
     scheme = parts.scheme.lower()
-    netloc = parts.netloc.lower()
+    # `parts.netloc` includes any embedded userinfo (`user:pass@host:port`).
+    # Rebuilding the authority from `hostname`/`port` instead means
+    # credentials can never survive into `normalized_locator` — the value
+    # this module uses both as a dedup key and, via `selection_to_dict`, as
+    # part of a serialized artifact — even incidentally.
+    try:
+        host = (parts.hostname or "").lower()
+        port = parts.port
+    except ValueError:
+        # A malformed port segment; treat the whole authority as opaque
+        # rather than raise out of a normalization helper.
+        host = ""
+        port = None
+    port_suffix = ":{0}".format(port) if port is not None else ""
+    netloc = "{0}{1}".format(host, port_suffix)
     fragment = parts.fragment
     if not _LINE_ANCHOR_FRAGMENT_RE.match(fragment or ""):
         fragment = ""
@@ -538,13 +791,31 @@ def _merge_alias(canonical, duplicate):
     for claim_id in duplicate.claim_ids:
         if claim_id not in claim_ids:
             claim_ids = claim_ids + (claim_id,)
-    return replace(
-        canonical,
+    # Important #5: union limitations from every alias rather than keeping
+    # only the canonical candidate's own list — a duplicate can carry a
+    # distinct delivery limitation the canonical candidate never observed.
+    limitations = _dedupe_tuple(canonical.limitations + duplicate.limitations)
+    merge_kwargs = dict(
         alias_candidate_ids=alias_candidate_ids,
         alias_inventory_ids=alias_inventory_ids,
         source_ids=source_ids,
         claim_ids=claim_ids,
+        limitations=limitations,
     )
+    if isinstance(canonical, ImageCandidate):
+        # Important #5: retain every distinct supplied provenance text
+        # rather than keeping only the canonical one or fabricating a
+        # merged string. The canonical candidate's own `provenance` field is
+        # left untouched; every other distinct, non-empty provenance text
+        # (from the duplicate's own provenance, or already-collected alias
+        # provenance on either side) is accumulated in `alias_provenance`.
+        alias_provenance = list(canonical.alias_provenance)
+        candidates_to_absorb = (duplicate.provenance,) + tuple(duplicate.alias_provenance)
+        for value in candidates_to_absorb:
+            if value and value != canonical.provenance and value not in alias_provenance:
+                alias_provenance.append(value)
+        merge_kwargs["alias_provenance"] = tuple(alias_provenance)
+    return replace(canonical, **merge_kwargs)
 
 
 def deduplicate_candidates(candidates: Sequence) -> tuple:
@@ -614,6 +885,9 @@ class ImageExhibit:
     limitations: tuple
     privacy_state: str  # always "safe" for an included exhibit
     privacy_attestation: object  # ImagePrivacyAttestation
+    # Important #5: distinct provenance texts supplied by exact-duplicate
+    # aliases, kept separate from `provenance` rather than fabricated into it.
+    alias_provenance: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -709,11 +983,12 @@ def _classify_image(candidate: ImageCandidate) -> "tuple[bool, object, object]":
         return False, "irrelevant", "the image does not add material support to any retained claim"
     if not _attestation_confirms_safe(candidate):
         return False, "privacy_blocked", _image_privacy_detail(candidate)
-    if candidate.reference is None:
+    if not _is_supported_image_reference(candidate.reference):
         return (
             False,
             "unsupported_host_reference",
-            "no resolvable host reference or approved upload path exists for this local-only image",
+            "no resolvable HTTPS reference or supported attachment reference exists for "
+            "this image",
         )
     if candidate.availability == "unavailable":
         return (
@@ -727,7 +1002,19 @@ def _classify_image(candidate: ImageCandidate) -> "tuple[bool, object, object]":
             "acquisition_limited",
             "a documented acquisition boundary limited what could be captured for this image",
         )
+    if not candidate.alt_text or not candidate.caption:
+        return (
+            False,
+            "acquisition_limited",
+            "this material image is missing a required alt_text or caption field",
+        )
     return True, None, None
+
+
+def _code_privacy_detail(candidate: CodeExcerptCandidate) -> str:
+    if candidate.privacy_state == "unknown":
+        return "code privacy review state is unknown; review was not completed to safe"
+    return "a high-confidence secret pattern was detected in this excerpt"
 
 
 def _classify_code(candidate: CodeExcerptCandidate) -> "tuple[bool, object, object]":
@@ -746,7 +1033,7 @@ def _classify_code(candidate: CodeExcerptCandidate) -> "tuple[bool, object, obje
         return (
             False,
             "privacy_blocked",
-            "a high-confidence secret pattern was detected in this excerpt",
+            _code_privacy_detail(candidate),
         )
     if not candidate.excerpt:
         return (
@@ -766,6 +1053,12 @@ def _classify_code(candidate: CodeExcerptCandidate) -> "tuple[bool, object, obje
             "acquisition_limited",
             "a documented acquisition boundary limited what could be collected for this excerpt",
         )
+    if not candidate.language:
+        return (
+            False,
+            "acquisition_limited",
+            "this material code excerpt is missing a required language field",
+        )
     return True, None, None
 
 
@@ -782,6 +1075,7 @@ def _build_image_exhibit(candidate: ImageCandidate, ids: ExhibitIds) -> ImageExh
         limitations=candidate.limitations,
         privacy_state=candidate.privacy_state,
         privacy_attestation=candidate.privacy_attestation,
+        alias_provenance=candidate.alias_provenance,
     )
 
 

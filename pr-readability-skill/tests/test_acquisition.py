@@ -217,6 +217,57 @@ class FileAndSourceTests(unittest.TestCase):
         self.assertEqual(len(value), 20)
 
 
+class AuthorizationHeaderScanningTests(unittest.TestCase):
+    """Owns `PROTECTED_PATTERNS`'s `authorization_header` category.
+
+    Both `scan_and_redact` (rewriting, prose) and `scan_code_excerpt`
+    (detect-only, source) share this one pattern, so both are exercised
+    here: the match must cover the complete same-line header value and
+    must never cross a newline into unrelated text.
+    """
+
+    def test_scan_and_redact_covers_multi_token_credential_on_one_line(self):
+        credential = "example-placeholder-credential-" + ("x" * 24)
+        text = 'curl -H "Authorization: Digest username=x realm=y {0}"'.format(credential)
+        cleaned, codes = humanize_runtime.scan_and_redact(text)
+        self.assertIn("protected_value_excluded", codes)
+        self.assertNotIn(credential, cleaned)
+        self.assertNotIn("username=x", cleaned)
+        self.assertNotIn("realm=y", cleaned)
+
+    def test_scan_and_redact_authorization_match_never_crosses_newline(self):
+        # "authorization" appears, then a newline, then a colon on the next
+        # line: this is not a same-line header at all, so nothing on either
+        # line should be touched.
+        text = "Talking about authorization\n: this is just prose, not a header"
+        cleaned, codes = humanize_runtime.scan_and_redact(text)
+        self.assertEqual(cleaned, text)
+        self.assertEqual(codes, ())
+
+    def test_scan_and_redact_authorization_header_does_not_consume_next_line(self):
+        credential = "example-placeholder-credential-" + ("x" * 24)
+        text = "authorization: Bearer {0}\nunrelated next line of prose".format(credential)
+        cleaned, codes = humanize_runtime.scan_and_redact(text)
+        self.assertIn("protected_value_excluded", codes)
+        self.assertNotIn(credential, cleaned)
+        self.assertIn("unrelated next line of prose", cleaned)
+
+    def test_scan_code_excerpt_detects_full_line_authorization_header(self):
+        credential = "example-placeholder-credential-" + ("x" * 24)
+        excerpt = 'curl -H "Authorization: Bearer {0}" https://api.example.com\nnext_line = 1\n'.format(
+            credential
+        )
+        text, codes = humanize_runtime.scan_code_excerpt(excerpt)
+        self.assertEqual(text, excerpt, msg="scan_code_excerpt must never rewrite source")
+        self.assertIn("protected_value_excluded", codes)
+
+    def test_scan_code_excerpt_authorization_match_does_not_cross_lines(self):
+        excerpt = "# talking about authorization\n: not a header at all\nnext_line = 1\n"
+        text, codes = humanize_runtime.scan_code_excerpt(excerpt)
+        self.assertEqual(text, excerpt)
+        self.assertEqual(codes, ())
+
+
 class SchemaValidatorTests(unittest.TestCase):
     """One validator, exactly the keywords the three published schemas use."""
 
