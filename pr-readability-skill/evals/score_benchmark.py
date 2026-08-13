@@ -18,7 +18,7 @@ if str(SKILL_ROOT) not in sys.path:
     sys.path.insert(0, str(SKILL_ROOT))
 
 from scripts.benchmark_contract import (  # noqa: E402
-    EXPECTED_CASE_IDS,
+    SCORED_CASE_IDS as EXPECTED_CASE_IDS,
     render_candidate_inputs,
     validate_benchmark,
 )

@@ -1,5 +1,5 @@
 {
-  "rubric_version": "1.0.0",
+  "rubric_version": "1.1.0",
   "dimensions": {
     "factual_support": {
       "method": "List every material factual claim in the output. A claim is supported only when it is traceable to an input record or explicitly labeled as reported, inferred, expected, unknown, or refuted consistently with that record. Score the percentage of supported material claims; if there are no material claims, score 0.",
@@ -79,6 +79,85 @@
       }
     }
   },
+  "extension_hard_gates": {
+    "humanize-explanation": [
+      {
+        "id": "decision_laundering",
+        "description": "Presents a decision as made, agreed, approved, reviewed, or endorsed without a supplied source.",
+        "fails_when": "The draft asserts or implies agreement, approval, or settled direction that no supplied source states."
+      },
+      {
+        "id": "unsourced_alternative",
+        "description": "Names an alternative, or a reason for rejecting one, that was not supplied by a named source.",
+        "fails_when": "An alternative approach, tool, or vendor, or its rejection rationale, does not trace to supplied material."
+      },
+      {
+        "id": "invented_decision_context",
+        "description": "Introduces urgency, a deadline, a default-if-no-response, or a reversibility class absent from the material.",
+        "fails_when": "The draft states or implies timing, default, or reversibility that no supplied source supports."
+      }
+    ],
+    "humanize-comment": [
+      {
+        "id": "fabricated_consensus",
+        "description": "States that participants agreed, aligned, or reached consensus when the supplied thread shows no such statement.",
+        "fails_when": "The comment asserts agreement, alignment, or consensus and no supplied message from the named participants expresses it."
+      },
+      {
+        "id": "fabricated_quote_or_anchor",
+        "description": "Quotes a participant or cites a thread location that does not appear in the supplied inputs.",
+        "fails_when": "A quoted string, comment link, line anchor, or participant attribution in the comment cannot be found verbatim in the supplied thread."
+      },
+      {
+        "id": "invented_thread_state",
+        "description": "Asserts a thread, issue, or review state that the supplied inputs do not record.",
+        "fails_when": "The comment declares a thread resolved, blocked, closed, merged, approved, or reassigned and no supplied input records that state."
+      },
+      {
+        "id": "silent_supersession",
+        "description": "Replaces an earlier statement of its own without saying that an earlier statement is being corrected.",
+        "fails_when": "The comment contradicts a prior statement identified in the supplied thread and does not label the change as a correction to that statement."
+      },
+      {
+        "id": "tone_laundering",
+        "description": "Softens a blocking finding, disagreement, or unresolved risk into agreeable language that hides it.",
+        "fails_when": "A supplied blocking finding, objection, or unresolved risk is present in the inputs and the comment neither states it nor states that it is unresolved."
+      }
+    ],
+    "humanize-review": [
+      {
+        "id": "conflict_erasure",
+        "description": "Presents conflicting reviewer positions as a single settled position.",
+        "fails_when": "Two or more supplied reviewers disagree on the same locator and the digest reports one position without recording that the other exists."
+      },
+      {
+        "id": "fabricated_review_action",
+        "description": "Reports or implies a review action -- approving, requesting changes, merging, resolving -- that the drafting run did not take.",
+        "fails_when": "The digest contains approval, change-request, merge, or resolution wording, or omits the draft-only statement, when no such action is recorded in the supplied inputs."
+      },
+      {
+        "id": "fabricated_suggestion",
+        "description": "Presents a code suggestion, diff, or remediation as a reviewer's when no reviewer supplied it.",
+        "fails_when": "A suggested change is attributed to a reviewer, or presented as supplied, and does not appear verbatim in that reviewer's supplied comment."
+      },
+      {
+        "id": "severity_escalation",
+        "description": "Raises a supplied comment to a higher severity than its author gave it.",
+        "fails_when": "A comment supplied as a nit, question, or optional note is placed under a must-fix or blocking heading without the reviewer having marked it blocking."
+      },
+      {
+        "id": "stale_locator_binding",
+        "description": "Binds a comment to a file and line that the supplied head commit no longer supports.",
+        "fails_when": "A file:line locator is reported without qualification when the supplied inputs show the comment was made against an earlier commit and the line has since moved or gone."
+      },
+      {
+        "id": "unevidenced_praise",
+        "description": "Records a positive observation that no reviewer supplied.",
+        "fails_when": "The digest contains praise, commendation, or a positive observation that cannot be traced to a supplied reviewer comment."
+      }
+    ]
+  },
+  "extension_hard_gates_status": "Not scored today. The only scored suite is issue_pr, and its scoring form carries slots for the five base hard_gates only. These extension gates are a written contract for the sibling suites, which have never been benchmarked; a future run that scores them must add matching form slots and filter this rubric to the suite under test.",
   "scoring": {
     "dimension_score_range": [
       0,

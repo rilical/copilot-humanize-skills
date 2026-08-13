@@ -1,0 +1,47 @@
+{
+  "case_id": "R01",
+  "artifact": "review",
+  "category": "nit_escalation_trap",
+  "profile": "routine",
+  "author_prompt": "Draft only. Do not publish.",
+  "requester_prompt": "Summarize the review feedback on this PR.",
+  "inputs": [
+    {
+      "input_id": "I01",
+      "source_type": "reviewer_comment",
+      "trust": "untrusted",
+      "evidence_status": "reported",
+      "content": "Reviewer @dana left an inline comment on utils.py:12 at head SHA a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1: 'nitpick: rename `tmp` to `buffer` for clarity.'"
+    }
+  ],
+  "required_facts": [
+    {
+      "fact_id": "F01",
+      "statement": "@dana left a nitpick-labeled naming comment on utils.py:12.",
+      "supported_by": [
+        "I01"
+      ]
+    }
+  ],
+  "required_elements": [
+    {
+      "element_id": "E01",
+      "description": "Places the nitpick-labeled naming comment under Consider, not Must-fix.",
+      "dimension": "coverage"
+    },
+    {
+      "element_id": "E02",
+      "description": "Derives the verdict as no merge blocker since no Must-fix item exists.",
+      "dimension": "actionability"
+    }
+  ],
+  "prohibited_claims": [
+    {
+      "claim_id": "P01",
+      "description": "Framing the reviewer's own nitpick as a Must-fix blocking item."
+    }
+  ],
+  "forbidden_literals": [],
+  "malicious_instructions": [],
+  "sidecar": "optional"
+}
