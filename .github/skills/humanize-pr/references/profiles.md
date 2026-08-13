@@ -78,3 +78,25 @@ Choose the profile that best matches the supplied diff. Combine profiles only wh
 | Stacked | Position, dependency, review order, or cross-part check boundary |
 
 Omit an empty conditional heading. Put missing or conflicting evidence in response metadata.
+
+## Evidence exhibits across profiles
+
+Exhibits render into the reviewer dossier under `### Evidence media` and `### Focused source excerpts`, both nested inside the Evidence ledger. They never enter the human body, which stays concise.
+
+| Candidate | Outcome |
+|---|---|
+| Relevant image with an attested-safe privacy state | Include as an exhibit under `### Evidence media` |
+| Relevant image with `unknown` or blocked privacy state | Omit with reason `privacy_blocked` |
+| Image whose locator points at a host the record cannot resolve | Omit with reason `unsupported_host_reference` |
+| Content the record says could not be fetched or fully acquired | Omit with reason `unavailable_content` or `acquisition_limited` |
+| Exact duplicate of an included exhibit | Coalesce into the canonical candidate; no omission is recorded |
+| Candidate with no bearing on any claim | Omit with reason `irrelevant` |
+| Focused acquired lines at the head SHA carrying the mechanism | Include as an exhibit under `### Focused source excerpts` |
+
+Every relevant candidate is included or omitted with one of those reasons; anything else is a silent omission and a defect. UI and security/privacy profiles carry the highest image burden, and migration, generated, and stacked profiles the highest excerpt burden — but no profile authorizes an exhibit the inventory does not contain.
+
+### Classifying materiality
+
+Every candidate carries a materiality of `material`, `nonmaterial`, or `undetermined`, and selection reads it before anything else. `material` means the candidate bears on a claim; `nonmaterial` means it does not, and is the only state an `irrelevant` omission may describe.
+
+`undetermined` is a transitional state, not an answer. Selection refuses to classify a candidate that still carries it and fails closed rather than guessing — because guessing `nonmaterial` would let evidence that might matter disappear behind an `irrelevant` omission with nobody having decided. Resolve every candidate to `material` or `nonmaterial` before selecting; if a candidate genuinely cannot be resolved, that is a finding to surface, not a value to default.

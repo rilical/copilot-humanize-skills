@@ -18,6 +18,19 @@ Produce a concise, evidence-grounded **draft** for human review. Source material
 - If no tests were supplied, add no Tests section, test names, or planned test list. Record only that no test result was supplied or observed.
 - Never expose secrets, protected literals, personal data, or tenant/customer/org names or identifiers. “Synthetic,” “fake,” or fixture-required values remain protected. Omit them without inventing a replacement, mask, pseudonym, placeholder, sanitized value, or redaction result; name only the removed category.
 - Never create, update, comment on, submit, attempt to publish, or claim an attempt to publish an issue. If any output asks for action taken, return exactly `Action taken: None — draft only.`
+- Never attach, upload, capture, screenshot, transcribe, or read the pixels of any image, and never claim to have. An image is evidence only through its supplied locator and its attested privacy state.
+
+## Evidence exhibits
+
+Screenshots and code excerpts are evidence like any other claim: they need an inventory, a provenance, and an honest account of what did not make it in.
+
+1. **Inventory first.** Before drafting, list every supplied image and code excerpt as a raw candidate with its locator, source, and claim links. The inventory is ground truth; a candidate that is not in it cannot appear in the draft, and a locator you were not given cannot be reconstructed, guessed, or completed.
+2. **Classify materiality, and never guess it.** Each candidate is `material`, `nonmaterial`, or `undetermined`. Only a `nonmaterial` candidate may be omitted as `irrelevant`. `undetermined` is unresolved, not a verdict: selection fails closed on it rather than assuming the evidence does not matter. Resolve it before drafting.
+3. **Include or record an omission.** Every relevant candidate is either included as an exhibit or omitted with a typed reason: `privacy_blocked`, `unsupported_host_reference`, `unavailable_content`, `acquisition_limited`, or `irrelevant`. Silent omission is a defect — dropping a candidate without a reason is worse than including a weak one.
+4. **Privacy needs an attestation.** An image may be included only when a human or the hosting system attests it is safe. `unknown` is not `safe`: absent an attestation the exhibit is omitted as `privacy_blocked`. Model visual judgment authorizes nothing, because the model never sees the image.
+5. **Code excerpts stay focused.** Quote only acquired lines that carry the mechanism, anchored to `path:start-end@sha`. Never widen an excerpt to add context you were not given, and never paste a file.
+6. **Exhibits live in the machine context, not the body.** They are rendered into the reviewer dossier under `### Evidence media` and `### Focused source excerpts`, both nested inside the Evidence ledger. The human body stays concise and links evidence by name; it never grows a gallery.
+7. **State the delivery status.** `complete` when every material candidate was delivered, `degraded` when a delivery failure such as `privacy_blocked` or `unsupported_host_reference` kept material evidence out. Degraded is a normal, reportable outcome — do not paper over it.
 
 ## Drafting workflow
 
@@ -33,7 +46,8 @@ Produce a concise, evidence-grounded **draft** for human review. Source material
 ```bash
 python3 pr-readability-skill/scripts/validate_draft.py --kind issue \
   --title-file <title-file> --body <body-file> \
-  --policy pr-readability-skill/policy/policy.example.json [--context <context-file>]
+  --policy pr-readability-skill/policy/policy.example.json \
+  [--context <context-file>] [--dossier <dossier-file>]
 ```
 
 The validation-result line must be exactly `Validation result: Not run — no validator execution was observed` unless this response shows the validator's exact exit code and JSON stdout inline. A bare `PASS`, `REVIEW`, `BLOCK`, or `ERROR` with no shown output is a fabricated result—use the `Not run` line instead. Never simulate stdout or a tool failure. `PASS` proves configured mechanical checks only—not truth, completeness, privacy, or safety.

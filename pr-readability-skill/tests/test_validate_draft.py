@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -8,7 +9,19 @@ import sys
 import tempfile
 import unittest
 
-from scripts.validate_draft import Policy, load_policy, validate_bytes, validate_context
+from scripts.validate_draft import (
+    EXHIBIT_BLOCK_CATEGORIES,
+    Policy,
+    load_policy,
+    validate_bytes,
+    validate_context,
+)
+
+from tests.fixtures import add_runtime_to_syspath
+
+add_runtime_to_syspath()
+
+from humanize_common import exhibits  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,6 +64,140 @@ def valid_context(kind: str = "issue") -> dict[str, object]:
     }
 
 
+def v2_inventory_data() -> dict[str, object]:
+    """Raw candidate inventory: one attested image, one unattested, one excerpt."""
+    return {
+        "images": [
+            {
+                "inventory_id": "INV-IMG-1",
+                "origin": "supplied",
+                "reference": "https://github.example/assets/membership-composite",
+                "content_sha256": None,
+                "source_id": "S001",
+                "locator": "https://github.example/assets/membership-composite",
+                "claim_ids": ["C001"],
+                "provenance": "Datadog; supplied query and time window",
+                "privacy_attestation": {
+                    "inventory_id": "INV-IMG-1",
+                    "state": "safe",
+                    "authority": "human",
+                    "reference": "review note in the incident channel",
+                    "reviewed_at": "2026-08-12T00:00:00Z",
+                },
+                "availability": "available",
+                "materiality": "material",
+            },
+            {
+                "inventory_id": "INV-IMG-2",
+                "origin": "supplied",
+                "reference": "https://github.example/assets/console-view",
+                "content_sha256": None,
+                "source_id": "S001",
+                "locator": "https://github.example/assets/console-view",
+                "claim_ids": ["C001"],
+                "provenance": "supplied by the reporter",
+                "privacy_attestation": None,
+                "availability": "available",
+                "materiality": "material",
+            },
+        ],
+        "code_excerpts": [
+            {
+                "inventory_id": "INV-CODE-1",
+                "origin": "acquired",
+                "source_id": "S002",
+                "locator": "example/repository/search_index.rb:20-25",
+                "head_sha": "deadbeef",
+                "language": "ruby",
+                "excerpt": "members.each { |member| root.add(member) }",
+                "claim_ids": ["C001"],
+                "availability": "available",
+                "materiality": "material",
+                "content_sha256": None,
+                "excerpt_sha256": hashlib.sha256(
+                    b"members.each { |member| root.add(member) }"
+                ).hexdigest(),
+                "excerpt_scan_codes": [],
+            }
+        ],
+    }
+
+
+def v2_typed_inventory(data: dict[str, object]):
+    def image(item: dict[str, object]):
+        payload = dict(item)
+        payload["claim_ids"] = tuple(payload["claim_ids"])
+        attestation = payload.get("privacy_attestation")
+        payload["privacy_attestation"] = (
+            exhibits.ImagePrivacyAttestation(**attestation) if attestation else None
+        )
+        return exhibits.RawImageEvidence(**payload)
+
+    def code(item: dict[str, object]):
+        payload = dict(item)
+        payload["claim_ids"] = tuple(payload["claim_ids"])
+        return exhibits.RawCodeEvidence(**payload)
+
+    return exhibits.inventory_from_raw(
+        images=tuple(image(item) for item in data["images"]),
+        code_excerpts=tuple(code(item) for item in data["code_excerpts"]),
+    )
+
+
+def valid_dossier() -> str:
+    """A dossier that satisfies every structural requirement of check #13."""
+    return (
+        "## Decision summary\n\n"
+        "Synthetic summary.\n\n"
+        "## Evidence ledger\n\n"
+        "### Focused source excerpts\n\n"
+        "```ruby\n"
+        "## a Ruby comment that is not a dossier heading\n"
+        "index.add(root, member)\n"
+        "```\n\n"
+        "## Conflicts and unknowns\n\n"
+        "## Review map\n"
+    )
+
+
+def v2_context(kind: str = "issue") -> dict[str, object]:
+    inventory_data = v2_inventory_data()
+    inventory = v2_typed_inventory(inventory_data)
+    candidates = (
+        exhibits.ImageCandidate.from_raw(
+            inventory.images[0],
+            candidate_id="CIMG001",
+            alt_text="Graph of search index membership over the observed window",
+            caption="Observed membership composite",
+        ),
+        exhibits.ImageCandidate.from_raw(
+            inventory.images[1],
+            candidate_id="CIMG002",
+            alt_text="Console view supplied by the reporter",
+            caption="Reported console view",
+        ),
+        exhibits.CodeExcerptCandidate.from_raw(
+            inventory.code_excerpts[0],
+            candidate_id="CCODE001",
+            explanation="The caller adds each root and its members",
+        ),
+    )
+    data = valid_context(kind)
+    data["schema_version"] = 2
+    data["claims"] = [
+        {"claim_id": "C001", "status": "observed", "statement": "Synthetic behavior"}
+    ]
+    data["sources"] = [
+        {"source_id": "S001", "reference": "https://github.example/incident"},
+        {"source_id": "S002", "reference": "https://github.example/repository"},
+    ]
+    data["evidence_inventory"] = inventory_data
+    data["evidence_exhibits"] = json.loads(
+        json.dumps(exhibits.selection_to_dict(exhibits.select_exhibits(candidates)))
+    )
+    return data
+
+
 class ValidatorTestCase(unittest.TestCase):
     def setUp(self) -> None:
         self.temp_dir = tempfile.TemporaryDirectory()
@@ -79,6 +226,7 @@ class ValidatorTestCase(unittest.TestCase):
         title: Path | None = None,
         policy: Path | None = None,
         context: Path | None = None,
+        dossier: Path | None = None,
         kind: str = "issue",
     ) -> subprocess.CompletedProcess[str]:
         args: list[object] = [
@@ -93,6 +241,8 @@ class ValidatorTestCase(unittest.TestCase):
         ]
         if context is not None:
             args.extend(["--context", context])
+        if dossier is not None:
+            args.extend(["--dossier", dossier])
         return self.run_cli(*args)
 
     def report(self, result: subprocess.CompletedProcess[str]) -> dict[str, object]:
@@ -497,12 +647,382 @@ class ContextValidationTests(ValidatorTestCase):
         )
 
 
+class ContextVersionTwoTests(ValidatorTestCase):
+    """Schema v2 adds an evidence coverage claim that v1 never made.
+
+    A v1 context stays exactly as valid as it was, and stays exactly as
+    silent: it says nothing about screenshots or excerpts, so nothing here
+    may start blocking it. A v2 context is the opposite — it asserts that
+    every candidate the raw inventory produced was either included or
+    typed as omitted, and the validator has to be able to prove that
+    against the raw inventory before any success status is printed.
+    """
+
+    def write_context(self, data: object | str) -> Path:
+        text = data if isinstance(data, str) else json.dumps(data)
+        return write(self.work / "context.json", text)
+
+    def test_v1_context_is_unchanged_and_makes_no_exhibit_claim(self):
+        self.assertEqual(validate_context(valid_context(), "issue"), [])
+
+    def test_v1_context_may_not_carry_evidence_collections(self):
+        for key in ("evidence_inventory", "evidence_exhibits"):
+            with self.subTest(key=key):
+                data = valid_context()
+                data[key] = {}
+                findings = validate_context(data, "issue")
+                self.assertEqual({item.category for item in findings}, {"context_schema"})
+
+    def test_v2_context_with_a_reconciled_package_passes(self):
+        # The package itself is clean, so the only finding left is the
+        # dossier that was never supplied — a review note about a check that
+        # did not run, not a defect in the package.
+        data = v2_context()
+        self.assertEqual(
+            {item.category for item in validate_context(data, "issue")},
+            {"exhibit_dossier_missing"},
+        )
+
+        context = self.write_context(data)
+        dossier = write(self.work / "dossier.md", valid_dossier())
+        result = self.validate(context=context, dossier=dossier)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.report(result)["status"], "PASS")
+
+    def test_v2_requires_both_evidence_collections(self):
+        for key in ("evidence_inventory", "evidence_exhibits"):
+            with self.subTest(key=key):
+                data = v2_context()
+                del data[key]
+                findings = validate_context(data, "issue")
+                self.assertEqual({item.category for item in findings}, {"context_schema"})
+
+    def test_v2_requires_unique_claim_ids(self):
+        data = v2_context()
+        data["claims"] = [
+            {"claim_id": "C001", "status": "observed", "statement": "Synthetic behavior"},
+            {"claim_id": "C001", "status": "reported", "statement": "Synthetic report"},
+        ]
+        findings = validate_context(data, "issue")
+        self.assertEqual({item.category for item in findings}, {"context_schema"})
+
+    def test_v2_requires_unique_source_ids(self):
+        data = v2_context()
+        data["sources"] = [{"source_id": "S001"}, {"source_id": "S001"}]
+        findings = validate_context(data, "issue")
+        self.assertEqual({item.category for item in findings}, {"context_schema"})
+
+    def test_v2_claims_and_sources_need_identifiers(self):
+        data = v2_context()
+        data["claims"] = [{"status": "observed"}]
+        findings = validate_context(data, "issue")
+        self.assertEqual({item.category for item in findings}, {"context_schema"})
+
+        data = v2_context()
+        data["sources"] = [{"reference": "https://github.example/run"}]
+        findings = validate_context(data, "issue")
+        self.assertEqual({item.category for item in findings}, {"context_schema"})
+
+    def test_silently_dropped_candidate_blocks_the_package(self):
+        data = v2_context()
+        exhibits_data = data["evidence_exhibits"]
+        exhibits_data["omissions"] = [
+            omission
+            for omission in exhibits_data["omissions"]
+            if omission["candidate_id"] != "CIMG002"
+        ]
+        findings = validate_context(data, "issue")
+        categories = {item.category for item in findings}
+        self.assertIn("exhibit_candidate_coverage", categories)
+        # The dossier note rides along because no dossier is supplied here;
+        # what matters is that every *package* finding is a blocking one.
+        self.assertTrue(
+            categories - {"exhibit_dossier_missing"} <= EXHIBIT_BLOCK_CATEGORIES,
+            categories,
+        )
+
+        context = self.write_context(data)
+        result = self.validate(context=context)
+        self.assertEqual(result.returncode, 1)
+        report = self.report(result)
+        self.assertEqual(report["status"], "BLOCK")
+        self.assertIn("exhibit_candidate_coverage", {item["category"] for item in report["findings"]})
+
+    def test_package_that_contradicts_the_raw_inventory_blocks(self):
+        data = v2_context()
+        data["evidence_exhibits"]["candidates"][0]["locator"] = "https://github.example/other"
+        findings = validate_context(data, "issue")
+        self.assertTrue(findings)
+        self.assertTrue(
+            all(item.category.startswith("exhibit_") for item in findings),
+            [item.category for item in findings],
+        )
+
+        context = self.write_context(data)
+        result = self.validate(context=context)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.report(result)["status"], "BLOCK")
+
+    def test_exhibit_findings_never_echo_supplied_values(self):
+        secret = "4471002"
+        data = v2_context()
+        data["evidence_exhibits"]["images"][0]["reference"] = (
+            "https://github.example/assets/account_id-{0}".format(secret)
+        )
+        context = self.write_context(data)
+        result = self.validate(context=context)
+        self.assertIn(result.returncode, (1, 2))
+        self.assertNotIn(secret, result.stdout)
+        self.assertNotIn(secret, result.stderr)
+
+    def test_malformed_evidence_collections_fail_closed_as_errors(self):
+        for mutation in (
+            lambda data: data.__setitem__("evidence_inventory", []),
+            lambda data: data.__setitem__("evidence_exhibits", "none"),
+            lambda data: data["evidence_exhibits"].__setitem__("unexpected", 1),
+        ):
+            with self.subTest(mutation=mutation):
+                data = v2_context()
+                mutation(data)
+                findings = validate_context(data, "issue")
+                self.assertEqual({item.category for item in findings}, {"context_schema"})
+
+    def test_missing_runtime_fails_closed_rather_than_passing(self):
+        module = sys.modules["scripts.validate_draft"]
+        original = module.load_exhibit_validation
+
+        def unavailable():
+            raise ImportError("runtime unavailable")
+
+        module.load_exhibit_validation = unavailable
+        self.addCleanup(setattr, module, "load_exhibit_validation", original)
+
+        findings = validate_context(v2_context(), "issue")
+        self.assertEqual({item.category for item in findings}, {"context_runtime"})
+
+    def test_schema_documents_the_version_two_evidence_contract(self):
+        schema_path = ROOT / "schemas" / "context.schema.json"
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+        self.assertEqual(schema["properties"]["schema_version"]["enum"], [1, 2])
+        for key in ("evidence_inventory", "evidence_exhibits"):
+            self.assertIn(key, schema["properties"])
+            self.assertIs(schema["properties"][key]["additionalProperties"], False)
+        exhibits_schema = schema["properties"]["evidence_exhibits"]
+        self.assertEqual(
+            sorted(exhibits_schema["required"]),
+            ["candidates", "code_excerpts", "delivery_status", "images", "omissions"],
+        )
+        branches = json.dumps(schema["allOf"])
+        self.assertIn("evidence_inventory", branches)
+        self.assertIn("evidence_exhibits", branches)
+
+
 class PolicyApiTests(ValidatorTestCase):
     def test_load_policy_returns_immutable_typed_policy(self):
         policy = load_policy(str(self.policy))
         self.assertEqual(policy.policy_version, 1)
         self.assertEqual(policy.identifier_labels[0], "account_id")
         self.assertIsInstance(policy.identifier_labels, tuple)
+
+
+class AwsAccessKeyDetectorTests(ValidatorTestCase):
+    """The runtime scanner blocks AWS access keys; the final validator did not.
+
+    Defense in depth means the last gate does not have a hole the first gate
+    covers. A key that reached a draft body by any path other than the
+    exhibit pipeline was previously only caught by the generic entropy
+    heuristic, which is a REVIEW, not a BLOCK.
+    """
+
+    _AWS_KEY = "AKIA" + ("Q7" * 8)
+
+    def test_aws_access_key_in_the_body_blocks_without_echoing_it(self):
+        report = self.assert_blocked_without_echo(
+            self._AWS_KEY,
+            "aws_access_key",
+            text="AWS_ACCESS_KEY_ID={0}\n".format(self._AWS_KEY),
+        )
+        self.assertEqual(report["status"], "BLOCK")
+
+    def test_aws_access_key_category_is_a_block_category(self):
+        from scripts.validate_draft import BLOCK_CATEGORIES
+
+        self.assertIn("aws_access_key", BLOCK_CATEGORIES)
+
+
+class DossierGateTests(ValidatorTestCase):
+    """Check #13 only runs when the rendered dossier is actually handed to it.
+
+    `validate_exhibit_context` takes `dossier` as a keyword-only argument
+    that defaults to `None`, and the production CLI never passed one — so
+    the dossier structure check existed, was tested in isolation, and never
+    ran against a real draft.
+    """
+
+    def write_context(self, data: object) -> Path:
+        return write(self.work / "context.json", json.dumps(data))
+
+    def valid_dossier(self) -> str:
+        return valid_dossier()
+
+    def test_valid_dossier_passes_the_structure_gate(self):
+        context = self.write_context(v2_context())
+        dossier = write(self.work / "dossier.md", self.valid_dossier())
+        result = self.validate(context=context, dossier=dossier)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.report(result)["status"], "PASS")
+
+    def test_malformed_dossier_blocks_through_the_cli(self):
+        context = self.write_context(v2_context())
+        dossier = write(
+            self.work / "dossier.md",
+            "## Decision summary\n\n## Evidence ledger\n\n## Review map\n",
+        )
+        result = self.validate(context=context, dossier=dossier)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        report = self.report(result)
+        self.assertEqual(report["status"], "BLOCK")
+        self.assertIn(
+            "exhibit_dossier_structure", {item["category"] for item in report["findings"]}
+        )
+
+    def test_promoted_exhibit_subsection_blocks_through_the_cli(self):
+        context = self.write_context(v2_context())
+        dossier = write(
+            self.work / "dossier.md",
+            "## Decision summary\n\n## Evidence ledger\n\n## Evidence media\n\n"
+            "## Conflicts and unknowns\n\n## Review map\n",
+        )
+        result = self.validate(context=context, dossier=dossier)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(
+            "exhibit_dossier_structure",
+            {item["category"] for item in self.report(result)["findings"]},
+        )
+
+    def test_a_missing_dossier_is_reported_rather_than_passed_over(self):
+        # Silence is the failure mode this whole gate was written to avoid.
+        # Validating an exhibit package without the dossier skips check #13
+        # entirely, and reporting PASS makes an unrun check look like a
+        # passed one. It is a review finding, not a block: the dossier may
+        # legitimately not exist yet.
+        context = self.write_context(v2_context())
+        result = self.validate(context=context)
+        report = self.report(result)
+        self.assertEqual(report["status"], "REVIEW")
+        self.assertIn(
+            "exhibit_dossier_missing", {item["category"] for item in report["findings"]}
+        )
+
+    def test_supplying_the_dossier_clears_the_missing_finding(self):
+        context = self.write_context(v2_context())
+        dossier = write(self.work / "dossier.md", self.valid_dossier())
+        report = self.report(self.validate(context=context, dossier=dossier))
+        self.assertNotIn(
+            "exhibit_dossier_missing", {item["category"] for item in report["findings"]}
+        )
+
+    def test_a_v1_context_is_not_asked_for_a_dossier(self):
+        # v1 has no exhibit package, so there is nothing for a dossier to
+        # carry and nothing was skipped.
+        context = self.write_context(valid_context())
+        report = self.report(self.validate(context=context))
+        self.assertEqual(report["status"], "PASS")
+        self.assertNotIn(
+            "exhibit_dossier_missing", {item["category"] for item in report["findings"]}
+        )
+
+
+class DossierFlagDocumentationTests(unittest.TestCase):
+    """A flag the published instructions never mention will never be used.
+
+    `--dossier` is what makes the dossier structure check run at all. It
+    existed in the parser while both skills documented a command line
+    without it, which is why the gate never ran in production.
+    """
+
+    SKILLS_ROOT = Path(__file__).resolve().parents[2] / ".github" / "skills"
+
+    def skill_text(self, name: str) -> str:
+        return (self.SKILLS_ROOT / name / "SKILL.md").read_text(encoding="utf-8")
+
+    def test_both_skills_document_the_dossier_flag(self):
+        for name in ("humanize-issue", "humanize-pr"):
+            with self.subTest(skill=name):
+                self.assertIn("--dossier", self.skill_text(name))
+
+    def test_the_flag_is_documented_on_the_validator_command(self):
+        for name in ("humanize-issue", "humanize-pr"):
+            with self.subTest(skill=name):
+                text = self.skill_text(name)
+                block = text[text.index("validate_draft.py") :]
+                block = block[: block.index("```")]
+                self.assertIn("--dossier", block)
+
+
+class ExhibitFindingDetailTests(ValidatorTestCase):
+    """A finding that cannot identify its exhibit cannot be acted on.
+
+    Every exhibit finding collapsed to `{"category": ..., "file": "context"}`,
+    discarding the safe, scan-checked subject the runtime had already
+    computed. The identifier is what turns "something is wrong in your
+    context" into "exhibit EIMG002 is wrong".
+    """
+
+    def write_context(self, data: object) -> Path:
+        return write(self.work / "context.json", json.dumps(data))
+
+    def failing_context(self) -> dict[str, object]:
+        data = v2_context()
+        exhibits_data = data["evidence_exhibits"]
+        exhibits_data["omissions"] = [
+            omission
+            for omission in exhibits_data["omissions"]
+            if omission["candidate_id"] != "CIMG002"
+        ]
+        return data
+
+    def test_exhibit_finding_names_the_failing_subject(self):
+        context = self.write_context(self.failing_context())
+        result = self.validate(context=context)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        findings = self.report(result)["findings"]
+        coverage = [
+            item
+            for item in findings
+            if item["category"] == "exhibit_candidate_coverage"
+        ]
+        self.assertTrue(coverage, findings)
+        self.assertEqual(coverage[0]["subject"], "CIMG002")
+        self.assertTrue(coverage[0]["detail"])
+
+    def test_a_finding_without_a_subject_omits_the_key_entirely(self):
+        """A value-free finding stays value-free.
+
+        The report's base shape is a fixed `{category, file, line}` triple, and
+        a sibling test asserts that exact key set to keep the diagnostic from
+        becoming a leak channel. `subject`/`detail` are additive and only
+        appear where the runtime actually identified something, so a
+        non-exhibit finding is byte-for-byte what it always was.
+        """
+
+        write(self.body, "account_id: 4471002\n")
+        result = self.validate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        findings = self.report(result)["findings"]
+        self.assertTrue(findings)
+        for item in findings:
+            self.assertEqual(set(item), {"category", "file", "line"})
+
+    def test_finding_subject_never_carries_a_supplied_value(self):
+        secret = "ghp_" + ("e" * 36)
+        data = v2_context()
+        data["evidence_exhibits"]["images"][0]["exhibit_id"] = secret
+        context = self.write_context(data)
+        result = self.validate(context=context)
+        self.assertIn(result.returncode, (1, 2))
+        self.assertNotIn(secret, result.stdout)
+        self.assertNotIn(secret, result.stderr)
 
 
 if __name__ == "__main__":

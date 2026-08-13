@@ -19,6 +19,28 @@ The skills share an evidence vocabulary and mechanical validator, but not one bo
 
 Optional machine context is JSON that follows [`schemas/context.schema.json`](./schemas/context.schema.json). Produce it only for a named consumer or evidence volume that justifies a structured artifact. Markdown remains canonical.
 
+## Evidence exhibits
+
+Screenshots and code excerpts are carried in the machine context, never in the human body. Context `schema_version` 2 adds two independent, closed collections:
+
+- `evidence_inventory` — every raw candidate the drafter was given: image locators with a privacy attestation, and code excerpts anchored to `path:start-end@sha`. This is ground truth.
+- `evidence_exhibits` — the selected exhibits, plus one typed `omission` per candidate that did not make it in, plus a `delivery_status` of `complete`, `degraded`, or `blocked`.
+
+`schema_version` 2 also requires a `claim_id` on every claim and a `source_id` on every source, and requires both to be unique within the document. Exhibits reference claims and sources by those identifiers, so uniqueness is what makes a reference mean one thing. JSON Schema cannot express uniqueness across a list, so the validator enforces it in Python; the schema file and those checks are kept in agreement by hand.
+
+Rendered exhibits appear in the reviewer dossier under `### Evidence media` and `### Focused source excerpts`, both nested inside the Evidence ledger. The dossier keeps exactly four top-level sections.
+
+### What validation does and does not prove
+
+The validator reconciles `evidence_exhibits` against `evidence_inventory` before it can report success. Reconciliation catches a missing candidate, an extra one, a mutated locator, provenance, hash, or privacy state, a duplicate identifier, a dangling claim or source reference, a missing required field, an unattested image, a wrong omission reason, and a delivery status that disagrees with the omissions. Any of those yields a blocked package.
+
+Limits worth stating plainly:
+
+- **Semantic relevance still requires reviewer judgment.** Nothing here can tell whether an included screenshot actually shows the bug, or whether an `irrelevant` omission was honest. Reconciliation proves the package is internally consistent with the inventory it was given — not that the inventory was complete or the labels were right.
+- **Code exhibits are REVIEW, not PASS.** A focused excerpt can legitimately contain identifier-shaped or entropy-shaped text, so code assignment findings surface for a human rather than blocking.
+- **The model never sees an image.** Inclusion requires a human or host attestation; `unknown` is omitted as `privacy_blocked`. There is no capture, upload, attachment, OCR, or perceptual comparison anywhere in this project.
+- **v1 migration is limited.** `schema_version` 1 remains valid and unchanged, but a v1 context asserts nothing about exhibit coverage — it has no inventory to reconcile against. Raising a document to v2 means supplying the inventory, not relabeling the version.
+
 ## Install and invoke
 
 The repository installs each skill under `.github/skills/<name>/`, with a matching directory name and `SKILL.md` front matter. Copilot discovers project skills from that location and uses each skill's description to decide when to load it.

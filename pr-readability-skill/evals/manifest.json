@@ -5,9 +5,14 @@
   "trial_count": 1,
   "scoring_version": "1.0.0",
   "frozen_at": "2026-08-10T16:43:56-04:00",
-  "files": {
+  "scored_skill_digests": {
     ".github/skills/humanize-issue/SKILL.md": "372c2dea0a9c3525bc2225d0efc7d82f101b9d7eff6d7c185ebc151bac070c2d",
-    ".github/skills/humanize-pr/SKILL.md": "68935bf577bff421cc436d4e5ecc81d6f0da60541f3024d87afb15b73b7e67c9",
+    ".github/skills/humanize-pr/SKILL.md": "68935bf577bff421cc436d4e5ecc81d6f0da60541f3024d87afb15b73b7e67c9"
+  },
+  "results_stale_reason": "Both skills gained an evidence exhibit contract after this benchmark was scored. The stored results describe the skill text in scored_skill_digests, not the current text in files; re-running the benchmark is required before treating the scores as current.",
+  "files": {
+    ".github/skills/humanize-issue/SKILL.md": "9c24ef1c9c013bf40f1b369489472eedcd03e23132ebdcf771fedbd95be71f6a",
+    ".github/skills/humanize-pr/SKILL.md": "422ec71308a74a1bcd4393ef5f458781514d8b4f5c560864fce3bf4290b0ad50",
     "pr-readability-skill/evals/cases/C01.json": "b25a075c7ede41ea14ca083767b43b5f50dcb7f0d1ff15d07c2a2e302d3b623b",
     "pr-readability-skill/evals/cases/C02.json": "29645b53407a233c79b8a41e874d6172f7daacec4ed43ea2647fe19c08e9b00e",
     "pr-readability-skill/evals/cases/C03.json": "8ba2ff896e4d51f300a04c34f2433dfe9ae691d2cd3cec9d18191b9e5087c74f",

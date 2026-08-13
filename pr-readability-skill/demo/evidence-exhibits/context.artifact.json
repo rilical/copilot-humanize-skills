@@ -1,0 +1,400 @@
+{
+  "schema_version": 2,
+  "object_type": "issue",
+  "profile": "incident-followup",
+  "title": "Search index membership grows across the observed window",
+  "summary": "Sanitized extract shows index roots and members both higher at the end of the observed window; the chained write path is the leading, unconfirmed mechanism.",
+  "claims": [
+    {
+      "claim_id": "C-ROOTS",
+      "status": "observed",
+      "statement": "The extract covers about 56 roots at the end of the observed window.",
+      "source": "S-DASHBOARD"
+    },
+    {
+      "claim_id": "C-MEMBERS",
+      "status": "observed",
+      "statement": "Those roots hold roughly 24.8k members in total, up from the start of the window.",
+      "source": "S-DASHBOARD"
+    },
+    {
+      "claim_id": "C-CHAIN",
+      "status": "inferred",
+      "statement": "Chaining each index onto its parent would explain the member growth; no run confirms it.",
+      "source": "S-REPOSITORY"
+    }
+  ],
+  "sources": [
+    {
+      "source_id": "S-DASHBOARD",
+      "reference": "https://github.example/dashboards/index-membership"
+    },
+    {
+      "source_id": "S-REPORT",
+      "reference": "https://github.example/reports/index-growth"
+    },
+    {
+      "source_id": "S-REPOSITORY",
+      "reference": "https://github.example/repository"
+    }
+  ],
+  "unknowns": [
+    "Whether the chained write executes outside this sanitized extract",
+    "The privacy state of the reporter's console capture; no attestation was supplied",
+    "The content of the local capture, which has no resolvable host reference",
+    "Whether the member total warrants a growth bound"
+  ],
+  "privacy_review": {
+    "reviewed": true,
+    "notes": "No organization, tenant, customer, person, host, or production system is named. One image was withheld for a missing attestation and one for an unresolvable host reference; neither was read or described."
+  },
+  "evidence_inventory": {
+    "images": [
+      {
+        "inventory_id": "INV-IMG-COMPOSITE",
+        "origin": "supplied",
+        "reference": "https://github.example/assets/index-membership-composite",
+        "content_sha256": null,
+        "source_id": "S-DASHBOARD",
+        "locator": "https://github.example/assets/index-membership-composite",
+        "claim_ids": [
+          "C-ROOTS"
+        ],
+        "provenance": "Datadog composite; supplied query and observed time window",
+        "privacy_attestation": {
+          "inventory_id": "INV-IMG-COMPOSITE",
+          "state": "safe",
+          "authority": "human",
+          "reference": "attestation-INV-IMG-COMPOSITE",
+          "reviewed_at": "2026-08-11T18:40:00Z"
+        },
+        "availability": "available",
+        "materiality": "material"
+      },
+      {
+        "inventory_id": "INV-IMG-COMPOSITE-RESUBMIT",
+        "origin": "supplied",
+        "reference": "https://github.example/assets/index-membership-composite",
+        "content_sha256": null,
+        "source_id": "S-DASHBOARD",
+        "locator": "https://github.example/assets/index-membership-composite",
+        "claim_ids": [
+          "C-MEMBERS"
+        ],
+        "provenance": "Datadog composite; supplied query and observed time window",
+        "privacy_attestation": {
+          "inventory_id": "INV-IMG-COMPOSITE-RESUBMIT",
+          "state": "safe",
+          "authority": "human",
+          "reference": "attestation-INV-IMG-COMPOSITE-RESUBMIT",
+          "reviewed_at": "2026-08-11T18:40:00Z"
+        },
+        "availability": "available",
+        "materiality": "material"
+      },
+      {
+        "inventory_id": "INV-IMG-CONSOLE",
+        "origin": "supplied",
+        "reference": "https://github.example/assets/index-console-view",
+        "content_sha256": null,
+        "source_id": "S-REPORT",
+        "locator": "https://github.example/assets/index-console-view",
+        "claim_ids": [
+          "C-MEMBERS"
+        ],
+        "provenance": "supplied by the reporter; no privacy review recorded",
+        "privacy_attestation": null,
+        "availability": "available",
+        "materiality": "material"
+      },
+      {
+        "inventory_id": "INV-IMG-LOCAL",
+        "origin": "supplied",
+        "reference": null,
+        "content_sha256": null,
+        "source_id": "S-REPORT",
+        "locator": "local-only:INV-IMG-LOCAL",
+        "claim_ids": [
+          "C-ROOTS"
+        ],
+        "provenance": "supplied by the reporter as a local capture",
+        "privacy_attestation": {
+          "inventory_id": "INV-IMG-LOCAL",
+          "state": "safe",
+          "authority": "human",
+          "reference": "attestation-INV-IMG-LOCAL",
+          "reviewed_at": "2026-08-11T18:40:00Z"
+        },
+        "availability": "available",
+        "materiality": "material"
+      }
+    ],
+    "code_excerpts": [
+      {
+        "inventory_id": "INV-CODE-CALLER",
+        "origin": "acquired",
+        "source_id": "S-REPOSITORY",
+        "locator": "example/repository/search_index.rb:20-25",
+        "head_sha": "deadbeef",
+        "language": "ruby",
+        "excerpt": "roots.each do |root|\n  members_for(root).each { |member| index.add(root, member) }\nend",
+        "claim_ids": [
+          "C-ROOTS"
+        ],
+        "availability": "available",
+        "materiality": "material",
+        "content_sha256": null,
+        "excerpt_sha256": "6aebd5b3e621b83a4078c67183170985700cfd78d7625d0219d10f1d55ee1758",
+        "excerpt_scan_codes": []
+      },
+      {
+        "inventory_id": "INV-CODE-CHAINING",
+        "origin": "acquired",
+        "source_id": "S-REPOSITORY",
+        "locator": "example/repository/search_index.rb:41-46",
+        "head_sha": "deadbeef",
+        "language": "ruby",
+        "excerpt": "def index\n  @index ||= Index.new(index_config).chain(parent_index)\nend",
+        "claim_ids": [
+          "C-MEMBERS"
+        ],
+        "availability": "available",
+        "materiality": "material",
+        "content_sha256": null,
+        "excerpt_sha256": "04121903f90847dd1163317ae8e8293bb86d4330469de7ef46020db2c936d323",
+        "excerpt_scan_codes": []
+      }
+    ]
+  },
+  "evidence_exhibits": {
+    "candidates": [
+      {
+        "inventory_id": "INV-IMG-COMPOSITE",
+        "candidate_id": "CIMG001",
+        "source_id": "S-DASHBOARD",
+        "origin": "supplied",
+        "reference": "https://github.example/assets/index-membership-composite",
+        "locator": "https://github.example/assets/index-membership-composite",
+        "normalized_locator": "https://github.example/assets/index-membership-composite",
+        "content_sha256": null,
+        "claim_ids": [
+          "C-ROOTS",
+          "C-MEMBERS"
+        ],
+        "materiality": "material",
+        "privacy_state": "safe",
+        "availability": "available",
+        "alt_text": "Composite dashboard graph of index roots and members across the observed window",
+        "caption": "Observed index membership composite",
+        "provenance": "Datadog composite; supplied query and observed time window",
+        "limitations": [],
+        "privacy_attestation": {
+          "inventory_id": "INV-IMG-COMPOSITE",
+          "state": "safe",
+          "authority": "human",
+          "reference": "attestation-INV-IMG-COMPOSITE",
+          "reviewed_at": "2026-08-11T18:40:00Z"
+        },
+        "scan_codes": [],
+        "alias_candidate_ids": [
+          "CIMG002"
+        ],
+        "alias_inventory_ids": [
+          "INV-IMG-COMPOSITE-RESUBMIT"
+        ],
+        "source_ids": [
+          "S-DASHBOARD"
+        ],
+        "alias_provenance": []
+      },
+      {
+        "inventory_id": "INV-IMG-CONSOLE",
+        "candidate_id": "CIMG003",
+        "source_id": "S-REPORT",
+        "origin": "supplied",
+        "reference": "https://github.example/assets/index-console-view",
+        "locator": "https://github.example/assets/index-console-view",
+        "normalized_locator": "https://github.example/assets/index-console-view",
+        "content_sha256": null,
+        "claim_ids": [
+          "C-MEMBERS"
+        ],
+        "materiality": "material",
+        "privacy_state": "unknown",
+        "availability": "available",
+        "alt_text": "Console view supplied by the reporter",
+        "caption": "Reported console view",
+        "provenance": "supplied by the reporter; no privacy review recorded",
+        "limitations": [],
+        "privacy_attestation": null,
+        "scan_codes": [],
+        "alias_candidate_ids": [],
+        "alias_inventory_ids": [],
+        "source_ids": [],
+        "alias_provenance": []
+      },
+      {
+        "inventory_id": "INV-IMG-LOCAL",
+        "candidate_id": "CIMG004",
+        "source_id": "S-REPORT",
+        "origin": "supplied",
+        "reference": null,
+        "locator": "local-only:INV-IMG-LOCAL",
+        "normalized_locator": "local-only:INV-IMG-LOCAL",
+        "content_sha256": null,
+        "claim_ids": [
+          "C-ROOTS"
+        ],
+        "materiality": "material",
+        "privacy_state": "safe",
+        "availability": "available",
+        "alt_text": "Local capture supplied by the reporter",
+        "caption": "Reported local capture",
+        "provenance": "supplied by the reporter as a local capture",
+        "limitations": [],
+        "privacy_attestation": {
+          "inventory_id": "INV-IMG-LOCAL",
+          "state": "safe",
+          "authority": "human",
+          "reference": "attestation-INV-IMG-LOCAL",
+          "reviewed_at": "2026-08-11T18:40:00Z"
+        },
+        "scan_codes": [],
+        "alias_candidate_ids": [],
+        "alias_inventory_ids": [],
+        "source_ids": [],
+        "alias_provenance": []
+      },
+      {
+        "inventory_id": "INV-CODE-CALLER",
+        "candidate_id": "CCODE001",
+        "source_id": "S-REPOSITORY",
+        "origin": "acquired",
+        "locator": "example/repository/search_index.rb:20-25",
+        "normalized_locator": "example/repository/search_index.rb:20-25@deadbeef",
+        "content_sha256": null,
+        "claim_ids": [
+          "C-ROOTS"
+        ],
+        "materiality": "material",
+        "privacy_state": "safe",
+        "availability": "available",
+        "language": "ruby",
+        "head_sha": "deadbeef",
+        "explanation": "The caller adds every member of every root to the index",
+        "limitations": [],
+        "scan_codes": [],
+        "alias_candidate_ids": [],
+        "alias_inventory_ids": [],
+        "source_ids": [],
+        "excerpt_sha256": "6aebd5b3e621b83a4078c67183170985700cfd78d7625d0219d10f1d55ee1758"
+      },
+      {
+        "inventory_id": "INV-CODE-CHAINING",
+        "candidate_id": "CCODE002",
+        "source_id": "S-REPOSITORY",
+        "origin": "acquired",
+        "locator": "example/repository/search_index.rb:41-46",
+        "normalized_locator": "example/repository/search_index.rb:41-46@deadbeef",
+        "content_sha256": null,
+        "claim_ids": [
+          "C-MEMBERS"
+        ],
+        "materiality": "material",
+        "privacy_state": "safe",
+        "availability": "available",
+        "language": "ruby",
+        "head_sha": "deadbeef",
+        "explanation": "The accessor chains each index onto its parent index",
+        "limitations": [],
+        "scan_codes": [],
+        "alias_candidate_ids": [],
+        "alias_inventory_ids": [],
+        "source_ids": [],
+        "excerpt_sha256": "04121903f90847dd1163317ae8e8293bb86d4330469de7ef46020db2c936d323"
+      }
+    ],
+    "images": [
+      {
+        "exhibit_id": "EIMG001",
+        "candidate_id": "CIMG001",
+        "source_id": "S-DASHBOARD",
+        "reference": "https://github.example/assets/index-membership-composite",
+        "alt_text": "Composite dashboard graph of index roots and members across the observed window",
+        "caption": "Observed index membership composite",
+        "provenance": "Datadog composite; supplied query and observed time window",
+        "claim_ids": [
+          "C-ROOTS",
+          "C-MEMBERS"
+        ],
+        "limitations": [],
+        "privacy_state": "safe",
+        "privacy_attestation": {
+          "inventory_id": "INV-IMG-COMPOSITE",
+          "state": "safe",
+          "authority": "human",
+          "reference": "attestation-INV-IMG-COMPOSITE",
+          "reviewed_at": "2026-08-11T18:40:00Z"
+        },
+        "alias_provenance": []
+      }
+    ],
+    "code_excerpts": [
+      {
+        "exhibit_id": "ECODE001",
+        "candidate_id": "CCODE001",
+        "source_id": "S-REPOSITORY",
+        "language": "ruby",
+        "excerpt": "roots.each do |root|\n  members_for(root).each { |member| index.add(root, member) }\nend",
+        "locator": "example/repository/search_index.rb:20-25",
+        "head_sha": "deadbeef",
+        "claim_ids": [
+          "C-ROOTS"
+        ],
+        "explanation": "The caller adds every member of every root to the index",
+        "limitations": [],
+        "review_codes": []
+      },
+      {
+        "exhibit_id": "ECODE002",
+        "candidate_id": "CCODE002",
+        "source_id": "S-REPOSITORY",
+        "language": "ruby",
+        "excerpt": "def index\n  @index ||= Index.new(index_config).chain(parent_index)\nend",
+        "locator": "example/repository/search_index.rb:41-46",
+        "head_sha": "deadbeef",
+        "claim_ids": [
+          "C-MEMBERS"
+        ],
+        "explanation": "The accessor chains each index onto its parent index",
+        "limitations": [],
+        "review_codes": []
+      }
+    ],
+    "omissions": [
+      {
+        "omission_id": "EOMIT001",
+        "candidate_id": "CIMG003",
+        "source_id": "S-REPORT",
+        "reason": "privacy_blocked",
+        "claim_ids": [
+          "C-MEMBERS"
+        ],
+        "detail": "privacy review state is unknown; review was not completed to safe",
+        "privacy_state": "unknown"
+      },
+      {
+        "omission_id": "EOMIT002",
+        "candidate_id": "CIMG004",
+        "source_id": "S-REPORT",
+        "reason": "unsupported_host_reference",
+        "claim_ids": [
+          "C-ROOTS"
+        ],
+        "detail": "no resolvable HTTPS reference with a nonempty hostname exists for this image",
+        "privacy_state": "safe"
+      }
+    ],
+    "delivery_status": "degraded"
+  }
+}

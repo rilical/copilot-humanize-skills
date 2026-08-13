@@ -399,6 +399,33 @@ class ManifestContractTests(unittest.TestCase):
         self.assertEqual(self.manifest["scoring_version"], "1.0.0")
         self.assertEqual(self.manifest["frozen_at"], "2026-08-10T16:43:56-04:00")
 
+    def test_manifest_records_skill_drift_since_the_scored_run(self):
+        """Changing a skill after the freeze must be recorded, never re-frozen silently.
+
+        The recorded scores were produced against specific skill bytes. When those
+        bytes change, updating `files` alone would silently re-point the manifest and
+        make the stored results look current. The manifest therefore keeps the
+        digests the run actually scored, plus a stated reason, so a reader can see
+        the drift instead of inferring freshness that does not exist.
+        """
+
+        scored = self.manifest["scored_skill_digests"]
+        self.assertEqual(
+            scored,
+            {
+                ".github/skills/humanize-issue/SKILL.md": (
+                    "372c2dea0a9c3525bc2225d0efc7d82f101b9d7eff6d7c185ebc151bac070c2d"
+                ),
+                ".github/skills/humanize-pr/SKILL.md": (
+                    "68935bf577bff421cc436d4e5ecc81d6f0da60541f3024d87afb15b73b7e67c9"
+                ),
+            },
+        )
+        self.assertIn("evidence exhibit", self.manifest["results_stale_reason"])
+        for relative_path, digest in scored.items():
+            with self.subTest(path=relative_path):
+                self.assertNotEqual(self.manifest["files"][relative_path], digest)
+
     def test_reusable_on_disk_validator_accepts_the_frozen_benchmark(self):
         self.assertEqual(validate_benchmark(ROOT.parent), [])
 
