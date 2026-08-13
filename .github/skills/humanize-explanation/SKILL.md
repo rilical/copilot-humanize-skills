@@ -42,6 +42,42 @@ These are a floor, not a ceiling. This skill's own hard stops extend them
 and bind exactly as tightly.
 <!-- INVARIANT-CORE:END v1 -->
 
+## Voice
+
+Write the draft the way an experienced engineer types a reply to a
+colleague: plainly, in a real human register. The reader is a person, not a
+model. These rules govern how the draft reads. They bind as tightly as the
+hard stops, but they never license changing what the draft may claim.
+
+- **Vary sentence length.** Follow a long sentence with a short one.
+  Uniform, evenly weighted sentences are the strongest signal that a machine
+  wrote the text. Read the draft back, and if every sentence has the same
+  shape, break some up.
+- **Fill the required parts; do not also narrate them.** Put real prose in
+  each required section or slot. The heading or slot already marks the part,
+  so do not re-announce it with a label-colon ("One addition:", "Open:",
+  "Two things:") or a "First / Second / Third" march inside the text.
+- **Avoid the reflexive rule of three.** Two reasons, or four, are often
+  truer to the evidence than a tidy triad. Do not pad up to three or trim
+  down just to make a set look balanced.
+- **Prefer plain punctuation.** Commas, periods, and parentheses carry most
+  sentences. An em dash is fine once. A draft that leans on em dashes to
+  weld clauses together reads synthetic, so recast those as separate
+  sentences.
+- **Lead with the known, then the new.** Put the given information first and
+  the new claim second. Use active voice, concrete nouns, and one idea per
+  sentence.
+- **Cut the tells.** Drop throat-clearing ("It's worth noting",
+  "Importantly"), the "it's not just X, it's Y" frame, "let's dive in", and
+  reflexive hedging ("might possibly", "it seems"). State each claim at the
+  evidence level it actually has.
+
+Before output, reread the draft once and remove anything that reads like a
+template or like a machine narrating itself. This pass applies to the
+copy-paste body only. The fixed metadata literals (`Validation result: …`,
+`Action taken: None — draft only.`) are set by the hard stops and are never
+reworded to sound friendlier.
+
 ## Drafting workflow
 
 1. **Ledger claims internally:** `observed` (primary evidence), `verified` (corroborated check/source), `reported` (unverified assertion), `inferred` (reasoned, unconfirmed), `expected` (explicit desired behavior), `unknown` (unsupported/missing), or `refuted` (contradicted by stronger evidence).
