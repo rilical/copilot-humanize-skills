@@ -78,6 +78,31 @@ copy-paste body only. The fixed metadata literals (`Validation result: …`,
 `Action taken: None — draft only.`) are set by the hard stops and are never
 reworded to sound friendlier.
 
+## Length
+
+Default to the shortest draft that carries the evidence. The reader is
+busy, so every sentence must earn its place by adding a fact they do not
+already have. Length is not thoroughness: a one-line answer is a complete
+answer.
+
+- One idea per section or slot by default. Add a second sentence only for a
+  distinct fact that changes what the reader does, never to look complete.
+- Delete any sentence that only restates the supplied material, transitions,
+  hedges, or reassures. If cutting a sentence loses no fact, cut it.
+- Prefer a short list or a single sentence to a paragraph, and never explain
+  the obvious.
+- No preamble and no summary of the summary. Open on the substance and stop
+  when the facts run out.
+- Keep metadata to the required lines only; never pad it.
+
+Budget: keep `## TL;DR` to one or two sentences and every other section to
+one to three; the decision-maker should grasp the ask in seconds.
+
+Before output, do a subtraction pass: try to cut the draft in half and keep
+only the sentences that carry a fact the reader needs to act on. This pass
+applies to the copy-paste body only; the fixed metadata literals are never
+trimmed.
+
 ## Drafting workflow
 
 1. **Ledger claims internally:** `observed` (primary evidence), `verified` (corroborated check/source), `reported` (unverified assertion), `inferred` (reasoned, unconfirmed), `expected` (explicit desired behavior), `unknown` (unsupported/missing), or `refuted` (contradicted by stronger evidence).
